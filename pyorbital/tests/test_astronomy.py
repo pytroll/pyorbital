@@ -100,6 +100,34 @@ class TestAstronomy:
 
         np.testing.assert_allclose(azimuth, [89.87886063, 133.28324397], atol=1e-8)
 
+    def test_sun_azimuth_angle_integer_scalar(self):
+        """Test that integer scalar lon/lat give the same azimuth as floats, not whole degrees."""
+        time_slot = dt.datetime(2020, 3, 20, 9, 0)
+        expected = astr.sun_azimuth_angle(time_slot, 10.0, 45.0)
+        result = astr.sun_azimuth_angle(time_slot, 10, 45)
+        assert result == pytest.approx(expected, abs=1e-8)
+        assert result == pytest.approx(133.28324397, abs=1e-8)
+
+    @pytest.mark.parametrize("dtype", [np.int32, np.int64])
+    def test_sun_azimuth_angle_integer_array(self, dtype):
+        """Test that integer arrays match the float result instead of truncating to whole degrees."""
+        time_slot = dt.datetime(2020, 3, 20, 9, 0)
+        lon = np.array([0, 10], dtype=dtype)
+        lat = np.array([0, 45], dtype=dtype)
+        result = astr.sun_azimuth_angle(time_slot, lon, lat)
+        assert np.issubdtype(result.dtype, np.floating)
+        np.testing.assert_allclose(result, [89.87886063, 133.28324397], atol=1e-8)
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_sun_azimuth_angle_keeps_float_dtype(self, dtype):
+        """Test that float arrays keep their dtype."""
+        time_slot = dt.datetime(2020, 3, 20, 9, 0)
+        lon = np.array([0.0, 10.0], dtype=dtype)
+        lat = np.array([0.0, 45.0], dtype=dtype)
+        result = astr.sun_azimuth_angle(time_slot, lon, lat)
+        assert result.dtype == dtype
+        np.testing.assert_allclose(result, [89.87886063, 133.28324397], atol=1e-3)
+
     @pytest.mark.parametrize(
         ("lon", "lat"),
         [

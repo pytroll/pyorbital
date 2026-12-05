@@ -164,10 +164,8 @@ def sun_azimuth_angle(utc_time, lon, lat):
 
     ``lon`` and ``lat`` are expressed in degrees and may be scalars or arrays.
     """
-    azimuth = np.rad2deg(get_alt_az(utc_time, lon, lat)[1]) % 360.0
-    if not isinstance(lon, float):
-        azimuth = azimuth.astype(np.asanyarray(lon).dtype)
-    return azimuth
+    # get_alt_az already restores the input precision, so no separate recast is needed here.
+    return np.rad2deg(get_alt_az(utc_time, lon, lat)[1]) % 360.0
 
 
 def sun_earth_distance_correction(utc_time):

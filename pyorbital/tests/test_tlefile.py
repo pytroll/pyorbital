@@ -3,6 +3,7 @@
 
 import datetime as dt
 import glob
+import json
 import logging
 import os
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 from tempfile import mkstemp
 from unittest import mock
 
+import numpy as np
 import pytest
 
 from pyorbital.config import config
@@ -796,56 +798,56 @@ class TestSQLiteTLE(unittest.TestCase):
 
     def test_update_db(self):
         """Test updating database with new data."""
-        from pyorbital.tlefile import SATID_TABLE, _utcnow, table_exists
+        from pyorbital.tlefile import _DB_COLUMNS, MEAN_ELEMENTS_TABLE_NAME, _utcnow
 
-        # Get the column names
-        columns = [col.strip() for col in
-                   SATID_TABLE.replace("'{}' (", "").strip(")").split(",")]
-        # Platform number
-        satid = int(list(self.platforms.keys())[0])
+        query = f"select * from {MEAN_ELEMENTS_TABLE_NAME}"  # noseq
 
         # Data from a platform that isn't configured
         self.db.platforms = {}
         self.db.update_db(self.tle, "foo")
-        assert not table_exists(self.db.db, satid)
+        assert self.db.db.execute(query).fetchall() == []
         assert not self.db.updated
 
         # Configured platform
         self.db.platforms = self.platforms
         self.db.update_db(self.tle, "foo")
-        assert table_exists(self.db.db, satid)
         assert self.db.updated
 
         # Check that all the columns were added
-        res = self.db.db.execute(f"select * from '{satid:d}'")  # noseq
+        res = self.db.db.execute(query)
         names = [description[0] for description in res.description]
-        for col in columns:
-            assert col.split(" ")[0] in names
+        expected_names = [col for col, _, _ in _DB_COLUMNS] + ["source_format", "raw", "source", "insertion_time"]
+        assert names == expected_names
 
         # Check the data
-        data = res.fetchall()
+        data = [dict(zip(names, row)) for row in res.fetchall()]
         assert len(data) == 1
-        # epoch
-        assert data[0][0] == "2008-09-20T12:25:40.104192"
-        # TLE
-        assert data[0][1] == "\n".join((LINE1, LINE2))
+        row = data[0]
+        assert row["norad_cat_id"] == 25544
+        assert row["epoch"] == "2008-09-20T12:25:40.104192"
+        assert row["object_id"] == "1998-067A"
+        assert row["mean_motion"] == 15.72125391
+        assert row["eccentricity"] == 0.0006703
+        assert row["bstar"] == -1.1606e-05
+        assert row["rev_at_epoch"] == 56353
+        assert row["source_format"] == "tle"
+        assert row["raw"] == "\n".join((LINE1, LINE2))
         # Date when the data were added should be close to current time
-        date_added = dt.datetime.fromisoformat(data[0][2])
+        date_added = dt.datetime.fromisoformat(row["insertion_time"])
         now = _utcnow()
         assert (now - date_added).total_seconds() < 1.0
         # Source of the data
-        assert data[0][3] == "foo"
+        assert row["source"] == "foo"
 
         # Try to add the same data again. Nothing should change even
         # if the source is different if the epoch is the same
+        self.db.updated = False
         self.db.update_db(self.tle, "bar")
-        res = self.db.db.execute(f"select * from '{satid:d}'")  # noseq
-        data = res.fetchall()
+        data = self.db.db.execute(query).fetchall()
         assert len(data) == 1
-        date_added2 = dt.datetime.fromisoformat(data[0][2])
-        assert date_added == date_added2
-        # Source of the data
-        assert data[0][3] == "foo"
+        assert not self.db.updated
+        assert data[0][names.index("insertion_time")] == row["insertion_time"]
+        assert data[0][names.index("source")] == "foo"
 
     def test_write_tle_txt(self):
         """Test reading data from the database and writing it to a file."""
@@ -910,12 +912,13 @@ class TestSQLiteTLE(unittest.TestCase):
 
     def test_alpha5_satid(self):
         """Test that satellites with Alpha-5 IDs are saved and written."""
-        from pyorbital.tlefile import Tle, table_exists
+        from pyorbital.tlefile import Tle
 
         tle = Tle("FOO", line1=LINE1_ALPHA5, line2=LINE2_ALPHA5)
         self.db.platforms = {25544: "ISS", 100910: "FOO"}
         self.db.update_db(tle, "foo")
-        assert table_exists(self.db.db, "A0910")
+        res = self.db.db.execute("select norad_cat_id from mean_elements").fetchall()
+        assert res == [(100910,)]
         res = self.db.db.execute("select satid, typeof(satid), platform_name from platform_names").fetchall()
         assert ("A0910", "text", "FOO") in res
         assert ("25544", "text", "ISS") not in res
@@ -956,3 +959,325 @@ def test_tle_instance_printing():
     expected = "{'arg_perigee': 130.536,\n 'bstar': -1.1606e-05,\n 'classification': 'U',\n 'eccentricity': 0.0006703,\n 'element_number': 292,\n 'ephemeris_type': 0,\n 'epoch': np.datetime64('2008-09-20T12:25:40.104192'),\n 'epoch_day': 264.51782528,\n 'epoch_year': '08',\n 'id_launch_number': '067',\n 'id_launch_piece': 'A  ',\n 'id_launch_year': '98',\n 'inclination': 51.6416,\n 'mean_anomaly': 325.0288,\n 'mean_motion': 15.72125391,\n 'mean_motion_derivative': -2.182e-05,\n 'mean_motion_sec_derivative': 0.0,\n 'orbit': 56353,\n 'right_ascension': 247.4627,\n 'satnumber': '25544'}"  # noqa
 
     assert str(tle) == expected
+
+
+class TestDownloaderOMM:
+    """Test downloading and reading OMM data."""
+
+    def setup_method(self):
+        """Create a downloader instance."""
+        from pyorbital.tlefile import Downloader
+        self.dl = Downloader({"platforms": {89123: "PYTROLL-TEST 1"}})
+
+    @mock.patch("pyorbital.tlefile.requests")
+    def test_fetch_plain_tle_detects_omm(self, requests):
+        """Test that OMM data from URLs are detected and parsed."""
+        from pyorbital.omm import OMM
+        from pyorbital.tests.test_omm import TEST_KVN, TEST_KVN_SECOND, TEST_XML
+
+        responses = {"url_tle": "\n".join((LINE0, LINE1, LINE2)),
+                     "url_kvn": TEST_KVN + TEST_KVN_SECOND,
+                     "url_xml": TEST_XML,
+                     "url_broken": '<?xml version="1.0"?><omm><body>'}
+
+        def _get(url, timeout=None):
+            req = mock.MagicMock()
+            req.status_code = 200
+            req.text = responses[url]
+            return req
+
+        requests.get = _get
+        self.dl.config["downloaders"] = {"fetch_plain_tle": {"mixed": list(responses)}}
+        res = self.dl.fetch_plain_tle()["mixed"]
+        assert [elem.satnumber for elem in res] == ["25544", "89123", "412345", "89123"]
+        assert [type(elem).__name__ for elem in res] == ["Tle", "OMM", "OMM", "OMM"]
+        assert isinstance(res[1], OMM)
+        assert res[1].source_format == "kvn"
+        assert res[3].source_format == "xml"
+
+    def test_read_tle_files_detects_omm(self, tmp_path):
+        """Test reading local TLE and OMM files."""
+        from pyorbital.tests.test_omm import TEST_JSON_STRINGS
+
+        (tmp_path / "tle.txt").write_text("\n".join((LINE1, LINE2)) + "\n")
+        (tmp_path / "omm.json").write_text(TEST_JSON_STRINGS)
+        self.dl.config["downloaders"] = {"read_tle_files": {"paths": [str(tmp_path / "*")]}}
+        res = self.dl.read_tle_files()
+        assert sorted(elem.satnumber for elem in res) == ["25544", "89123"]
+
+    @pytest.mark.parametrize(("data_format", "url_part", "text"), [
+        (None, "class/tle_latest/ORDINAL/1/NORAD_CAT_ID/89123/format/tle", "TLE"),
+        ("tle", "class/tle_latest/ORDINAL/1/NORAD_CAT_ID/89123/format/tle", "TLE"),
+        ("json", "class/gp/NORAD_CAT_ID/89123/format/json", "JSON"),
+    ])
+    @mock.patch("pyorbital.tlefile.requests")
+    def test_fetch_spacetrack_formats(self, requests, data_format, url_part, text):
+        """Test downloading TLE and OMM data from Space-Track."""
+        from pyorbital.tests import test_omm
+
+        session = requests.Session.return_value.__enter__.return_value
+        session.post.return_value.status_code = 200
+        session.get.return_value.status_code = 200
+        session.get.return_value.text = {
+            "TLE": "\n".join((test_omm.TEST_LINE1, test_omm.TEST_LINE2)),
+            "JSON": test_omm.TEST_JSON_STRINGS,
+        }[text]
+        spacetrack_config = {"user": "foo", "password": "bar"}
+        if data_format:
+            spacetrack_config["format"] = data_format
+        self.dl.config["downloaders"] = {"fetch_spacetrack": spacetrack_config}
+
+        res = self.dl.fetch_spacetrack()
+        assert url_part in session.get.call_args.args[0]
+        assert len(res) == 1
+        assert res[0].satnumber == "89123"
+        assert (res[0].line1, res[0].line2) == (test_omm.TEST_LINE1, test_omm.TEST_LINE2)
+
+    def test_fetch_spacetrack_invalid_format(self):
+        """Test that unknown Space-Track formats are rejected."""
+        self.dl.config["downloaders"] = {"fetch_spacetrack": {"user": "foo", "password": "bar", "format": "xml"}}
+        with pytest.raises(ValueError, match="Unsupported Space-Track format"):
+            self.dl.fetch_spacetrack()
+
+
+def _create_legacy_db(fname, entries):
+    """Create a database with the schema used before OMM support.
+
+    *entries* is a list of (satid, platform name, [(TLE line 1, TLE line 2), ...]).
+    """
+    import sqlite3
+
+    from pyorbital.tlefile import PLATFORM_NAMES_TABLE, PLATFORM_VALUES, SATID_TABLE, SATID_VALUES, ChecksumError, Tle
+
+    db = sqlite3.connect(fname)
+    with db:
+        db.execute("CREATE TABLE platform_names " + PLATFORM_NAMES_TABLE)
+        for satid, name, tles in entries:
+            db.execute("CREATE TABLE " + SATID_TABLE.format(satid))
+            db.execute(PLATFORM_VALUES, (satid, name))
+            for i, (line1, line2) in enumerate(tles):
+                try:
+                    epoch = Tle("", line1=line1, line2=line2).epoch.item().isoformat()
+                except ChecksumError:
+                    epoch = f"2000-01-01T00:00:0{i}"
+                db.execute(SATID_VALUES.format(satid),
+                           (epoch, "\n".join((line1, line2)), "2020-01-01T00:00:00", "legacy"))
+    db.close()
+
+
+class TestSQLiteOMM:
+    """Test storing OMM data and the legacy database migration."""
+
+    @pytest.fixture(autouse=True)
+    def _setup(self, tmp_path):
+        from pyorbital.omm import OMM, parse
+        from pyorbital.tests import test_omm
+
+        self.tmp_path = tmp_path
+        self.db_fname = str(tmp_path / "tle.db")
+        self.output_dir = tmp_path / "out"
+        self.platforms = {25544: "ISS", 89123: "TEST-1", 412345: "TEST-2"}
+        self.writer_config = {"output_dir": str(self.output_dir), "filename_pattern": "tle.txt",
+                              "write_name": True}
+        self.omm_1 = OMM(parse(test_omm.TEST_KVN)[0], source_format="kvn")
+        self.omm_2 = OMM(parse(test_omm.TEST_KVN_SECOND)[0], source_format="kvn")
+        self.test_omm = test_omm
+        yield
+        if hasattr(self, "db"):
+            self.db.close()
+
+    def _open_db(self, writer_config=None):
+        from pyorbital.tlefile import SQLiteTLE
+        self.db = SQLiteTLE(self.db_fname, self.platforms, writer_config or self.writer_config)
+        return self.db
+
+    def _rows(self):
+        res = self.db.db.execute("SELECT * FROM mean_elements ORDER BY norad_cat_id")
+        names = [desc[0] for desc in res.description]
+        return [dict(zip(names, row)) for row in res.fetchall()]
+
+    def test_new_db_schema_version(self):
+        """Test that new databases are marked as using the current schema."""
+        db = self._open_db()
+        assert db.is_migrated
+        assert db._legacy_tables() == []
+
+    def test_update_db_with_omm(self):
+        """Test that OMM data are stored as individual values."""
+        db = self._open_db()
+        db.update_db(self.omm_1, "test")
+        db.update_db(self.omm_2, "test")
+        rows = self._rows()
+        assert [row["norad_cat_id"] for row in rows] == [89123, 412345]
+        row = rows[0]
+        assert row["epoch"] == "2025-03-14T09:26:53.589984"
+        assert row["object_name"] == "PYTROLL-TEST 1"
+        assert row["originator"] == "PYTROLL"
+        assert row["creation_date"] == "2025-073T12:00:00"
+        assert row["inclination"] == 98.6543
+        assert row["source_format"] == "kvn"
+        assert json.loads(row["raw"])["USER_DEFINED_TEST_PARAMETER"] == "something"
+        platform_names = db.db.execute("SELECT satid, platform_name FROM platform_names").fetchall()
+        assert sorted(platform_names) == [("412345", "TEST-2"), ("89123", "TEST-1")]
+
+    def test_same_elements_from_tle_and_omm_not_duplicated(self):
+        """Test that the same elements from TLE and OMM sources (sub-millisecond epoch difference) are stored once."""
+        from pyorbital.omm import OMM
+        from pyorbital.tlefile import Tle
+
+        db = self._open_db()
+        db.update_db(Tle("", line1=self.test_omm.TEST_LINE1, line2=self.test_omm.TEST_LINE2), "tle")
+        record = self.omm_1.to_omm_dict()
+        record["EPOCH"] = record["EPOCH"] + np.timedelta64(400, "us")
+        db.updated = False
+        db.update_db(OMM(record), "omm")
+        assert len(self._rows()) == 1
+        assert not db.updated
+        record["EPOCH"] = record["EPOCH"] + np.timedelta64(1, "s")
+        db.update_db(OMM(record), "omm")
+        assert len(self._rows()) == 2
+        assert db.updated
+
+    @pytest.mark.parametrize("output_format", ["tle", "kvn", "xml", "json"])
+    def test_write_formats(self, output_format):
+        """Test writing the latest elements in all the formats."""
+        from pyorbital.omm import parse
+        from pyorbital.tlefile import Tle
+
+        writer_config = {**self.writer_config, "output_format": output_format, "filename_pattern": "out_%Y"}
+        db = self._open_db(writer_config)
+        db.update_db(Tle("", line1=LINE1, line2=LINE2), "tle")
+        db.update_db(self.omm_1, "omm")
+        db.update_db(self.omm_2, "omm")
+        db.write_files()
+        files = list(self.output_dir.glob("out_*"))
+        assert len(files) == 1
+        text = files[0].read_text()
+        if output_format == "tle":
+            # The satellite with too large catalog number can't be written as TLE
+            assert text.split("\n") == ["ISS", LINE1, LINE2, "TEST-1", self.test_omm.TEST_LINE1,
+                                        self.test_omm.TEST_LINE2, ""]
+        else:
+            records = parse(text)
+            assert [rec["NORAD_CAT_ID"] for rec in records] == [25544, 89123, 412345]
+            # TLE has no name, so the platform name from the configuration is used
+            assert records[0]["OBJECT_NAME"] == "ISS"
+            assert records[0]["OBJECT_ID"] == "1998-067A"
+            assert records[1]["OBJECT_NAME"] == "PYTROLL-TEST 1"
+            assert records[1]["ORIGINATOR"] == "PYTROLL"
+
+    def test_write_per_platform_files_and_multiple_writers(self):
+        """Test writing a file per platform, and using several writers."""
+        writer_configs = [
+            {"output_dir": str(self.output_dir), "filename_pattern": "{platform_name}_{norad_cat_id}.json",
+             "output_format": "json", "originator": "PYTROLL-TEST"},
+            {"output_dir": str(self.output_dir / "tle"), "filename_pattern": "all.txt"},
+        ]
+        db = self._open_db(writer_configs)
+        assert db.writer_configs == writer_configs
+        db.update_db(self.omm_2, "omm")
+        db.update_db(_iss_tle(), "tle")
+        db.write_files()
+        assert sorted(path.name for path in self.output_dir.glob("*.json")) == ["ISS_25544.json",
+                                                                                 "TEST-2_412345.json"]
+        iss = json.loads((self.output_dir / "ISS_25544.json").read_text())
+        assert iss[0]["ORIGINATOR"] == "PYTROLL-TEST"
+        assert (self.output_dir / "tle" / "all.txt").read_text() == "\n".join((LINE1, LINE2)) + "\n"
+
+    def test_invalid_output_format(self):
+        """Test that unknown output formats are rejected."""
+        db = self._open_db({**self.writer_config, "output_format": "csv", "write_always": True})
+        with pytest.raises(ValueError, match="Unsupported output format"):
+            db.write_files()
+
+    def test_legacy_db_migration(self, caplog):
+        """Test migrating a database created before OMM support."""
+        _create_legacy_db(self.db_fname, [
+            ("25544", "ISS", [(LINE1, LINE2)]),
+            ("89123", "TEST-1", [(self.test_omm.TEST_LINE1, self.test_omm.TEST_LINE2),
+                                 (self.test_omm.TEST_LINE1, self.test_omm.TEST_LINE2[:-1] + "0")]),
+            ("A0910", "FOO", [(LINE1_ALPHA5, LINE2_ALPHA5)]),
+        ])
+        with caplog.at_level(logging.WARNING):
+            db = self._open_db()
+        assert "legacy TLE format" in caplog.text
+        assert not db.is_migrated
+        assert sorted(db._legacy_tables()) == ["25544", "89123", "A0910"]
+
+        with caplog.at_level(logging.WARNING):
+            counts = db.migrate_legacy_db()
+        assert "Skipping invalid TLE in table '89123'" in caplog.text
+        assert counts == {"25544": (1, 1), "89123": (1, 2), "A0910": (1, 1)}
+        assert db.is_migrated
+        rows = self._rows()
+        assert [row["norad_cat_id"] for row in rows] == [25544, 89123, 100910]
+        assert all(row["source"] == "legacy" and row["insertion_time"] == "2020-01-01T00:00:00" for row in rows)
+        assert rows[2]["raw"] == "\n".join((LINE1_ALPHA5, LINE2_ALPHA5))
+
+        # The legacy tables are kept and running the migration again doesn't add anything
+        assert sorted(db._legacy_tables()) == ["25544", "89123", "A0910"]
+        assert db.migrate_legacy_db() == {"25544": (0, 1), "89123": (0, 2), "A0910": (0, 1)}
+        assert len(self._rows()) == 3
+
+    def test_unmigrated_db_writes_newest_data(self):
+        """Test that the newest data are written from both legacy and new tables before migration."""
+        from pyorbital.omm import OMM, to_tle_lines
+        from pyorbital.tlefile import Tle
+
+        _create_legacy_db(self.db_fname, [("25544", "ISS", [(LINE1, LINE2)]),
+                                           ("89123", "TEST-1", [(self.test_omm.TEST_LINE1,
+                                                                 self.test_omm.TEST_LINE2)])])
+        db = self._open_db({**self.writer_config, "write_name": False})
+        # Older data for ISS
+        older_iss = Tle("", line1="1 25544U 98067A   03097.78853147  .00021906  00000-0  28403-3 0  8652",
+                        line2="2 25544  51.6361  13.7980 0004256  35.6671  59.2566 15.58778559250029")
+        db.update_db(older_iss, "new")
+        # Newer data for TEST-1
+        record = self.omm_1.to_omm_dict()
+        record["EPOCH"] = record["EPOCH"] + np.timedelta64(1, "D")
+        db.update_db(OMM(record), "new")
+        db.write_files()
+        text = (self.output_dir / "tle.txt").read_text()
+        assert text.split("\n") == [LINE1, LINE2, *to_tle_lines(record), ""]
+
+    def test_no_data_for_platform(self, caplog):
+        """Test that platforms without data are skipped when writing."""
+        db = self._open_db({**self.writer_config, "write_always": True})
+        with caplog.at_level(logging.WARNING):
+            db.write_files()
+        assert "No orbital elements for '25544' (ISS)" in caplog.text
+        assert "No data to write" in caplog.text
+        assert not self.output_dir.exists()
+
+
+def _iss_tle():
+    """Create the ISS test TLE."""
+    from pyorbital.tlefile import Tle
+    return Tle("", line1=LINE1, line2=LINE2)
+
+
+def test_fetch_tles_run(tmp_path):
+    """Test running the fetch_tles script with local files and legacy database migration."""
+    import yaml
+
+    from pyorbital.fetch_tles import run
+    from pyorbital.tests.test_omm import TEST_JSON
+
+    db_fname = tmp_path / "tle.db"
+    _create_legacy_db(str(db_fname), [("25544", "ISS", [(LINE1, LINE2)])])
+    (tmp_path / "omm.json").write_text(TEST_JSON)
+    config = {
+        "database": {"path": str(db_fname)},
+        "text_writer": [{"output_dir": str(tmp_path / "out"), "filename_pattern": "elements.kvn",
+                         "output_format": "kvn", "write_always": True}],
+        "platforms": {25544: "ISS", 89123: "TEST-1"},
+        "downloaders": {"read_tle_files": {"paths": [str(tmp_path / "omm.json")]}},
+    }
+    config_fname = tmp_path / "config.yaml"
+    config_fname.write_text(yaml.safe_dump(config))
+
+    run([str(config_fname), "--migrate-db"])
+
+    from pyorbital.omm import parse
+    records = parse((tmp_path / "out" / "elements.kvn").read_text())
+    assert [rec["NORAD_CAT_ID"] for rec in records] == [25544, 89123]

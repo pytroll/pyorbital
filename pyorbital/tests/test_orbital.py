@@ -677,3 +677,63 @@ def test_resonant_deep_space_does_not_care_what_order_the_times_come_in():
 
     np.testing.assert_array_equal(out_of_order[0], in_order[0][:, shuffled])
     np.testing.assert_array_equal(again[0], in_order[0])
+
+
+@pytest.mark.parametrize(("omm_text", "suffix"), [
+    ("TEST_JSON", ".json"),
+    ("TEST_JSON_STRINGS", ".json"),
+    ("TEST_KVN", ".kvn"),
+    ("TEST_XML", ".xml"),
+    ("TEST_XML_NAMESPACED", ".xml"),
+])
+def test_orbital_from_omm_file(tmp_path, omm_text, suffix):
+    """Test that OMM files give the same positions as the corresponding TLE."""
+    from pyorbital.omm import OMM
+    from pyorbital.tests import test_omm
+
+    fname = tmp_path / ("elements" + suffix)
+    fname.write_text(getattr(test_omm, omm_text))
+
+    from_tle = orbital.Orbital("PYTROLL-TEST 1", line1=test_omm.TEST_LINE1, line2=test_omm.TEST_LINE2)
+    from_omm = orbital.Orbital("PYTROLL-TEST 1", tle_file=str(fname))
+    assert isinstance(from_omm.tle, OMM)
+
+    times = test_omm.TEST_EPOCH + np.arange(0, 3 * 86400, 3600).astype("timedelta64[s]")
+    np.testing.assert_allclose(from_omm.get_position(times, normalize=False),
+                               from_tle.get_position(times, normalize=False), rtol=0, atol=1e-9)
+    assert from_omm.get_orbit_number(times[-1]) == from_tle.get_orbit_number(times[-1])
+    assert "PYTROLL-TEST 1" in str(from_omm)
+
+
+def test_orbital_from_omm_by_norad_id(tmp_path, monkeypatch):
+    """Test finding the OMM entry using the NORAD ID from platforms.txt when the names differ."""
+    from pyorbital import tlefile
+    from pyorbital.tests import test_omm
+
+    fname = tmp_path / "elements.txt"
+    fname.write_text(test_omm.TEST_KVN_SECOND + "\n" + test_omm.TEST_KVN)
+    monkeypatch.setitem(tlefile.SATELLITES, "TESTSAT-1", "89123")
+
+    sat = orbital.Orbital("TestSat-1", tle_file=str(fname))
+    assert sat.tle.satnumber == "89123"
+    assert sat.tle.platform == "TESTSAT-1"
+    second = orbital.Orbital("PYTROLL-TEST 2", tle_file=str(fname))
+    assert second.tle.satnumber == "412345"
+
+    with pytest.raises(KeyError, match="Found no OMM entry"):
+        orbital.Orbital("PYTROLL-TEST 3", tle_file=str(fname))
+
+
+def test_orbital_from_omm_stringio_and_tles_env(tmp_path, monkeypatch):
+    """Test reading OMM data from StringIO and from the TLES environment variable."""
+    import io
+
+    from pyorbital.tests import test_omm
+
+    sat = orbital.Orbital("PYTROLL-TEST 1", tle_file=io.StringIO(test_omm.TEST_JSON))
+    assert sat.tle.satnumber == "89123"
+
+    (tmp_path / "omm_1.json").write_text(test_omm.TEST_JSON)
+    monkeypatch.setenv("TLES", str(tmp_path / "omm_*.json"))
+    sat = orbital.Orbital("PYTROLL-TEST 1")
+    assert sat.tle.satnumber == "89123"

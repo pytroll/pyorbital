@@ -91,6 +91,47 @@ from `celestrak`_. Note this downloading only happens if no
 specific TLE file is provided or if the :envvar:`TLES` environment variable is not set.
 
 
+Orbit Mean-Elements Messages (OMM)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The TLE format can't hold satellite catalog numbers above 339999, and it is
+being replaced by the CCSDS `Orbit Mean-Elements Message`_ (OMM). Pyorbital
+reads OMM data in all three common encodings:
+
+* KVN (``KEY = value`` text) and XML, both defined in the CCSDS standard
+* JSON, as provided by e.g. Space-Track and CelesTrak
+
+The format is detected from the file contents, so OMM files can be used
+everywhere a TLE file can, including the :envvar:`TLES` environment variable:
+
+    >>> from pyorbital.orbital import Orbital
+    >>> orb = Orbital("NOAA 20", tle_file="/path/to/noaa20_omm.json")
+
+The entry is matched by the ``OBJECT_NAME`` of the message, or by the
+``NORAD_CAT_ID`` given for the platform in ``platforms.txt``. The returned
+:class:`pyorbital.omm.OMM` object has the same attributes as
+:class:`pyorbital.tlefile.Tle`, plus the OMM metadata (``object_name``,
+``object_id``, ``originator`` and ``creation_date``). When the data can be
+represented as a TLE, the corresponding TLE lines are available as
+``line1`` and ``line2``.
+
+The :mod:`pyorbital.omm` module can also be used directly to parse and
+write the data:
+
+    >>> from pyorbital import omm
+    >>> elements = omm.read_records(open("/path/to/omm.xml").read())
+    >>> print(omm.write_kvn(elements))
+
+Only mean elements for the SGP4 propagator are supported. Data for other
+mean element theories, such as SGP4-XP, are rejected.
+
+.. note::
+
+   Following all the common data providers, the ``MEAN_MOTION_DOT`` and
+   ``MEAN_MOTION_DDOT`` values are taken to be the TLE values, i.e. the
+   time derivatives of the mean motion divided by 2 and 6.
+
+
 TLE download and database
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -98,16 +139,62 @@ The historical TLE files can be requested from
 `celestrak's request page <https://celestrak.com/NORAD/archives/request.php>`_.
 
 There is also a script, ``fetch_tles.py``, that can be used to collect
-TLE data from several locations. The currently supported locations
+TLE and OMM data from several locations. The currently supported locations
 are:
 
 * generic network locations without login
-* Space-Track (login credentials needed)
+* Space-Track (login credentials needed), as TLE or as OMM in JSON format
 * local files
+* N2YO (API key needed)
+* EUMETSAT admin messages in XML format
 
-The data are saved in a SQLite3 database, and can be written to a file
-after each run.  To see configuration options, see the example
+The format of the downloaded data and local files is detected automatically.
+
+The orbital elements are stored as individual values in a SQLite3 database
+table, ``mean_elements``, together with the original data. After each run,
+the latest elements of each configured platform can be written to files in
+TLE, KVN, XML or JSON format, either to a single file or to one file per
+platform. To see configuration options, see the example
 configuration in ``examples/tle.yaml``.
+
+Migrating a database from an older Pyorbital version
+""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+Before OMM support, the database had a separate table for each satellite
+holding the raw TLE data. Pyorbital still works with such databases, but
+the new data are stored only in the ``mean_elements`` table. Until the
+database is migrated, the newest data from either the old or the new
+tables are used when writing the files, and a warning is logged.
+
+To convert the history in the old tables to the new format:
+
+1. Make a backup of the database::
+
+       sqlite3 /path/to/tle.db ".backup /path/to/tle_backup.db"
+
+2. Run the migration, either once from the command-line::
+
+       fetch_tles --migrate-db /path/to/tle.yaml
+
+   or by adding ``migrate_legacy_db: true`` to the ``database`` section of
+   the configuration. The migration is done in a single transaction, and
+   running it again doesn't duplicate any data.
+
+3. Check the logged counts of migrated entries. TLEs with invalid
+   checksums are skipped and logged.
+
+The old tables are not modified or removed, so older Pyorbital versions can
+still read the database (without the data added after the migration). Once
+you're happy with the migrated data, the old tables can be removed to save
+space. Each table is named after a satellite ID, and the IDs are listed in the
+``platform_names`` table::
+
+    sqlite3 /path/to/tle.db "SELECT satid FROM platform_names"
+    sqlite3 /path/to/tle.db "DROP TABLE '25338'; DROP TABLE '28654'; VACUUM;"
+
+Alternatively, keep the old database as an archive and point the
+configuration to a new database file. The new database can be seeded with
+existing TLE files using the ``read_tle_files`` downloader.
 
 Computing satellite position
 ----------------------------
@@ -309,6 +396,12 @@ TLE handling
    :members:
    :undoc-members:
 
+OMM handling
+^^^^^^^^^^^^
+
+.. automodule:: pyorbital.omm
+   :members:
+
 Astronomical computations
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -329,4 +422,5 @@ Astronomical computations
 
 
 .. _celestrak: Celestrak <https://celestrak.com>
+.. _Orbit Mean-Elements Message: https://ccsds.org/Pubs/502x0b3e1.pdf
 .. _github: http://github.com/pytroll/pyorbital

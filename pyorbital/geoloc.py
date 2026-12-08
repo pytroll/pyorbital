@@ -349,21 +349,19 @@ class ScanGeometry(object):
                            nadir_convention=None, rotation_order=None):
         """Broadcast rotation for per-scan pos/vel and per-pixel fovs.
 
-        Two structural invariants of all 3-D fov scan geometries are exploited:
+        Only valid when ``fovs`` is separable, as checked by
+        :func:`_has_separable_scan_angles`:
 
-        1. **Cross-track angles** (``fovs[0]``) are the same for every scan line
-           — they only depend on the pixel index.  Trig is therefore computed
-           on ``N_pixels`` values instead of ``N_scans * N_pixels``.
+        1. Cross-track angles (``fovs[0]``) are the same for every scan row,
+           so their trig is computed on ``N_pixels`` values only.
+        2. Along-track angles (``fovs[1]``) are constant within each row,
+           so their trig is computed on ``N_scans`` values only.
 
-        2. **Along-track angles** (``fovs[1]``) are constant across all pixels
-           within a scan line — they only depend on the detector-row index.
-           Trig is computed on ``N_scans`` values instead of
-           ``N_scans * N_pixels``.
-
-        3. **nadir ⊥ cross_track** (guaranteed by :func:`_local_frame`).
-           The along-track Rodrigues rotation therefore simplifies to two
-           multiply-add operations:
-           ``r1 = nadir * cos(α) - along_track * sin(α)``
+        It also uses nadir ⊥ cross_track (guaranteed by :func:`_local_frame`)
+        to reduce the along-track rotation to
+        ``r1 = nadir * cos(α) - along_track * sin(α)``.
+        Per-scan LOS offsets or detector corrections break (1) or (2) and
+        go through the general path in :meth:`vectors` instead.
         """
         nadir, along_track, cross_track = _local_frame(pos, vel, nadir_convention)
         effective_yaw = _effective_yaw(yaw, yaw_steering, pos, vel, self.fovs[0].shape)
@@ -750,12 +748,13 @@ def geolocate(orb, sgeom, times, rpy=(0.0, 0.0, 0.0), yaw_steering=False,
               nadir_convention=None, rotation_order=None):
     """Compute (lon, lat, alt) for every pixel in one shot.
 
-    When numba is available **and** the scan geometry has 3-D fovs (any
-    :class:`~pyorbital.geoloc_instrument_definitions.MultiLineSweepbroomScan`
-    or equivalent), a single fused parallel JIT kernel handles rotation
-    (including optional yaw steering) + ellipsoid intersection + geodetic
-    conversion with no large intermediate arrays.  Otherwise falls back to
-    :func:`compute_pixels` + :func:`get_lonlatalt`.
+    When numba is available and the scan geometry has 3-D fovs with
+    separable angles (cross-track angles the same in every row, along-track
+    angles constant within a row), a fused parallel JIT kernel does the
+    rotation (including optional yaw steering), ellipsoid intersection and
+    geodetic conversion with no large intermediate arrays. Otherwise,
+    including scans with per-scan LOS offsets or detector corrections,
+    it falls back to :func:`compute_pixels` + :func:`get_lonlatalt`.
 
     Args:
         orb: :class:`~pyorbital.orbital.Orbital` instance *or* ``(tle1, tle2)``

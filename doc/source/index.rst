@@ -105,7 +105,7 @@ The format is detected from the file contents, so OMM files can be used
 everywhere a TLE file can, including the :envvar:`TLES` environment variable:
 
     >>> from pyorbital.orbital import Orbital
-    >>> orb = Orbital("NOAA 20", tle_file="/path/to/noaa20_omm.json")
+    >>> orb = Orbital("NOAA 20", filename="/path/to/noaa20_omm.json")
 
 To read the elements without creating an :class:`~pyorbital.orbital.Orbital`
 instance, use :func:`pyorbital.elements.read_elements`. It detects the format
@@ -137,6 +137,9 @@ this isn't possible, so pass the elements object on instead of the TLE lines.
    :func:`~pyorbital.elements.read_elements` instead. Creating
    :class:`~pyorbital.tlefile.Tle` instances from TLE lines with
    ``Tle(platform, line1=line1, line2=line2)`` is still supported.
+
+   The ``tle_file`` keyword argument of :class:`~pyorbital.orbital.Orbital`
+   is deprecated in favor of ``filename``.
 
 The :mod:`pyorbital.omm` module can also be used directly to parse and
 write the data:
@@ -251,13 +254,13 @@ But since we are interested in knowing the position of the Suomi-NPP more than
 two and half years from now (September 26, 2017) we can not rely on the current
 TLEs, but rather need a TLE closer to the time of interest:
 
-    >>> snpp = Orbital('Suomi NPP', tle_file='/path/to/tle/files/tle-20150207.txt')
+    >>> snpp = Orbital('Suomi NPP', filename='/path/to/tle/files/tle-20150207.txt')
     >>> snpp.get_lonlatalt(dtobj)
     (105.37373804512762, 79.160752404540133, 838.94605490133154)
 
 If we take a TLE from one week earlier we get a slightly different result:
 
-    >>> snpp = Orbital('Suomi NPP', tle_file='/path/to/tle/files/tle-20150131.txt')
+    >>> snpp = Orbital('Suomi NPP', filename='/path/to/tle/files/tle-20150131.txt')
     >>> snpp.get_lonlatalt(dtobj)
     (104.1539184988462, 79.328272480878141, 838.81555967963391)
 

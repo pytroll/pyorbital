@@ -189,4 +189,23 @@ def test_orbital_elements_exclusive():
     """Test that the elements can't be given together with a file or TLE lines."""
     tle = tlefile.Tle("PYTROLL-TEST 1", line1=test_omm.TEST_LINE1, line2=test_omm.TEST_LINE2)
     with pytest.raises(ValueError, match="either 'elements'"):
-        orbital.Orbital("PYTROLL-TEST 1", tle_file="elements.txt", elements=tle)
+        orbital.Orbital("PYTROLL-TEST 1", filename="elements.txt", elements=tle)
+
+
+def test_orbital_tle_file_keyword_deprecated(tmp_path):
+    """Test that the 'tle_file' keyword argument of Orbital still works, but is deprecated."""
+    fname = tmp_path / "elements.json"
+    fname.write_text(test_omm.TEST_JSON)
+
+    with pytest.warns(DeprecationWarning, match="'tle_file' keyword argument of Orbital") as record:
+        sat = orbital.Orbital("PYTROLL-TEST 1", tle_file=str(fname))
+    assert record[0].filename == __file__
+    test_omm._check_test_elements(sat.tle)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        positional = orbital.Orbital("PYTROLL-TEST 1", str(fname))
+    assert positional.tle.to_dict() == sat.tle.to_dict()
+
+    with pytest.raises(ValueError, match="either 'filename' or the deprecated 'tle_file'"):
+        orbital.Orbital("PYTROLL-TEST 1", filename=str(fname), tle_file=str(fname))

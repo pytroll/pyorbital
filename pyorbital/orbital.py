@@ -152,7 +152,7 @@ class Orbital(object):
     """Class for orbital computations.
 
     The *satellite* parameter is the name of the satellite to work on and is
-    used to retrieve the right orbital elements from *tle_file* in case it is
+    used to retrieve the right orbital elements from *filename* in case it is
     provided, from the newest file matching the ``TLES`` environment variable,
     or from the internet. The file can contain TLE data or Orbit Mean-Elements
     Messages (OMM), see :func:`pyorbital.elements.read_elements`.
@@ -161,20 +161,29 @@ class Orbital(object):
     *line2*, or as an already read :class:`pyorbital.elements.MeanElements`
     instance (e.g. :class:`pyorbital.tlefile.Tle` or :class:`pyorbital.omm.OMM`)
     in *elements*. The elements are available in the ``tle`` attribute.
+
+    The *tle_file* keyword argument is deprecated, use *filename* instead.
     """
 
-    def __init__(self, satellite, tle_file=None, line1=None, line2=None, elements=None):
+    def __init__(self, satellite, filename=None, line1=None, line2=None, elements=None, tle_file=None):
         """Initialize the class."""
         from pyorbital.elements import read_elements
+
+        if tle_file is not None:
+            if filename is not None:
+                raise ValueError("Give either 'filename' or the deprecated 'tle_file', not both")
+            warnings.warn("The 'tle_file' keyword argument of Orbital is deprecated, use 'filename' instead.",
+                          DeprecationWarning, stacklevel=2)
+            filename = tle_file
 
         satellite = satellite.upper()
         self.satellite_name = satellite
         if elements is not None:
-            if tle_file is not None or line1 is not None or line2 is not None:
-                raise ValueError("Give either 'elements', or 'tle_file' and/or 'line1' and 'line2', not both")
+            if filename is not None or line1 is not None or line2 is not None:
+                raise ValueError("Give either 'elements', or 'filename' and/or 'line1' and 'line2', not both")
             self.tle = elements
         else:
-            self.tle = read_elements(satellite, filename=tle_file, line1=line1, line2=line2)
+            self.tle = read_elements(satellite, filename=filename, line1=line1, line2=line2)
         self.orbit_elements = OrbitElements(self.tle)
         self._sgdp4 = _SGDP4(self.orbit_elements)
 

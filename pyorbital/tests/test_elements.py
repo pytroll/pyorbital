@@ -88,7 +88,7 @@ def test_tlefile_read_uses_read_elements(tmp_path):
     fname = tmp_path / "elements.json"
     fname.write_text(test_omm.TEST_JSON)
 
-    res = tlefile.read("PYTROLL-TEST 1", tle_file=str(fname))
+    res = tlefile.read("PYTROLL-TEST 1", filename=str(fname))
     assert isinstance(res, omm.OMM)
     assert res.to_dict() == elements.read_elements("PYTROLL-TEST 1", filename=str(fname)).to_dict()
 
@@ -101,14 +101,14 @@ def test_tle_fails_for_omm_file(tmp_path, omm_text):
 
     with pytest.warns(DeprecationWarning, match="read_elements"):
         with pytest.raises(ValueError, match=r"is an Orbit Mean-Elements Message .*read_elements"):
-            tlefile.Tle("PYTROLL-TEST 1", tle_file=str(fname))
+            tlefile.Tle("PYTROLL-TEST 1", filename=str(fname))
 
 
 def test_tle_fails_for_omm_stringio_and_tles_env(tmp_path, monkeypatch):
     """Test that the Tle class gives a clear error for OMM data from StringIO and TLES files."""
     with pytest.warns(DeprecationWarning, match="read_elements"):
         with pytest.raises(ValueError, match="The given data is an Orbit Mean-Elements Message"):
-            tlefile.Tle("PYTROLL-TEST 1", tle_file=io.StringIO(test_omm.TEST_JSON))
+            tlefile.Tle("PYTROLL-TEST 1", filename=io.StringIO(test_omm.TEST_JSON))
 
     fname = tmp_path / "elements_1.json"
     fname.write_text(test_omm.TEST_JSON)
@@ -124,7 +124,7 @@ def test_tle_file_lookup_warning_points_to_caller(tmp_path):
     fname.write_text("\n".join(["PYTROLL-TEST 1", test_omm.TEST_LINE1, test_omm.TEST_LINE2]))
 
     with pytest.warns(DeprecationWarning, match="read_elements") as record:
-        tle = tlefile.Tle("PYTROLL-TEST 1", tle_file=str(fname))
+        tle = tlefile.Tle("PYTROLL-TEST 1", filename=str(fname))
     assert record[0].filename == __file__
     test_omm._check_test_elements(tle)
 
@@ -209,3 +209,31 @@ def test_orbital_tle_file_keyword_deprecated(tmp_path):
 
     with pytest.raises(ValueError, match="either 'filename' or the deprecated 'tle_file'"):
         orbital.Orbital("PYTROLL-TEST 1", filename=str(fname), tle_file=str(fname))
+
+
+def test_read_tle_file_keyword_deprecated(tmp_path):
+    """Test that the 'tle_file' keyword argument of tlefile.read() still works, but is deprecated."""
+    fname = tmp_path / "elements.json"
+    fname.write_text(test_omm.TEST_JSON)
+
+    with pytest.warns(DeprecationWarning, match=r"'tle_file' keyword argument of pyorbital.tlefile.read\(\)") as rec:
+        res = tlefile.read("PYTROLL-TEST 1", tle_file=str(fname))
+    assert rec[0].filename == __file__
+    test_omm._check_test_elements(res)
+
+    with pytest.raises(ValueError, match="either 'filename' or the deprecated 'tle_file'"):
+        tlefile.read("PYTROLL-TEST 1", filename=str(fname), tle_file=str(fname))
+
+
+def test_tle_tle_file_keyword(tmp_path):
+    """Test that the 'tle_file' keyword argument of Tle is an alias of 'filename'."""
+    fname = tmp_path / "elements.txt"
+    fname.write_text("\n".join(["PYTROLL-TEST 1", test_omm.TEST_LINE1, test_omm.TEST_LINE2]))
+
+    with pytest.warns(DeprecationWarning, match="read_elements") as record:
+        tle = tlefile.Tle("PYTROLL-TEST 1", tle_file=str(fname))
+    assert len(record) == 1
+    test_omm._check_test_elements(tle)
+
+    with pytest.raises(ValueError, match="either 'filename' or the deprecated 'tle_file'"):
+        tlefile.Tle("PYTROLL-TEST 1", filename=str(fname), tle_file=str(fname))

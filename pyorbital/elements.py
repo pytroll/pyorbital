@@ -160,6 +160,17 @@ def read_elements(platform, filename=None, line1=None, line2=None):
     return tlefile.Tle(platform, line1=line1, line2=line2)
 
 
+def _handle_deprecated_tle_file(filename, tle_file, caller, stacklevel=3):
+    """Return the file name to use, given the *filename* and the deprecated *tle_file* arguments of *caller*."""
+    if tle_file is None:
+        return filename
+    if filename is not None:
+        raise ValueError("Give either 'filename' or the deprecated 'tle_file', not both")
+    warnings.warn(f"The 'tle_file' keyword argument of {caller} is deprecated, use 'filename' instead.",
+                  DeprecationWarning, stacklevel=stacklevel)
+    return tle_file
+
+
 def _read_omm_text(filename):
     """Read the elements file, if it is an OMM file.
 

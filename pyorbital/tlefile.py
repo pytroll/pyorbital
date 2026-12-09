@@ -18,7 +18,7 @@ import requests
 
 from pyorbital import omm
 from pyorbital.config import config
-from pyorbital.elements import MeanElements, _read_omm_text, read_elements
+from pyorbital.elements import MeanElements, _handle_deprecated_tle_file, _read_omm_text, read_elements
 from pyorbital.omm import ALPHA5_LETTERS, OMM, _normalize_satid  # noqa: F401  (re-exported for compatibility)
 
 TLE_GROUPS = ("active",
@@ -123,18 +123,21 @@ def _dummy_open_stringio(stream):
     return stream
 
 
-def read(platform, tle_file=None, line1=None, line2=None):
+def read(platform, filename=None, line1=None, line2=None, tle_file=None):
     """Read orbital elements for *platform*.
 
-    The data are read from *tle_file*, from *line1* and *line2*, from
+    The data are read from *filename*, from *line1* and *line2*, from
     the newest file provided in the TLES pattern, or from internet if
     none is provided.
 
     The file can be either a TLE file or an Orbit Mean-Elements Message
     (OMM) in KVN, XML or JSON format. See :func:`pyorbital.elements.read_elements`,
     which this function calls.
+
+    The *tle_file* keyword argument is deprecated, use *filename* instead.
     """
-    return read_elements(platform, filename=tle_file, line1=line1, line2=line2)
+    filename = _handle_deprecated_tle_file(filename, tle_file, "pyorbital.tlefile.read()")
+    return read_elements(platform, filename=filename, line1=line1, line2=line2)
 
 
 def fetch(destination):
@@ -158,12 +161,19 @@ class Tle(MeanElements):
     from the internet is deprecated: use :func:`pyorbital.elements.read_elements`, which reads
     also Orbit Mean-Elements Message (OMM) files. Creating the instance from *line1* and *line2*
     is supported.
+
+    The *tle_file* keyword argument is a deprecated alias of *filename*.
     """
 
-    def __init__(self, platform, tle_file=None, line1=None, line2=None):
+    def __init__(self, platform, filename=None, line1=None, line2=None, tle_file=None):
         """Init."""
         super().__init__(platform)
-        self._tle_file = tle_file
+        if tle_file is not None:
+            # No separate warning for the keyword, reading a file with the Tle class warns anyway
+            if filename is not None:
+                raise ValueError("Give either 'filename' or the deprecated 'tle_file', not both")
+            filename = tle_file
+        self._filename = filename
         self._line1 = line1
         self._line2 = line2
 
@@ -202,12 +212,12 @@ class Tle(MeanElements):
         warnings.warn("Reading TLE files with the Tle class is deprecated, use "
                       "pyorbital.elements.read_elements() instead. It reads also Orbit Mean-Elements "
                       "Message (OMM) files.", DeprecationWarning, stacklevel=3)
-        omm_data = _read_omm_text(self._tle_file)
+        omm_data = _read_omm_text(self._filename)
         if omm_data is not None:
             _, fmt, source = omm_data
             raise ValueError(f"{source} is an Orbit Mean-Elements Message ({fmt.upper()}) file, which the "
                              "Tle class can't read. Use pyorbital.elements.read_elements() instead.")
-        self._line1, self._line2 = _find_tle_lines(self._platform, self._tle_file)
+        self._line1, self._line2 = _find_tle_lines(self._platform, self._filename)
 
     def _parse_tle(self):
         """Parse values from TLE data."""
@@ -259,9 +269,9 @@ def _get_local_tle_path_from_env():
     return os.environ.get("TLES")
 
 
-def _find_tle_lines(platform, tle_file=None):
-    """Find the TLE lines of *platform* from *tle_file*, the TLES files or the internet."""
-    uris, open_func = _get_uris_and_open_func(tle_file=tle_file)
+def _find_tle_lines(platform, filename=None):
+    """Find the TLE lines of *platform* from *filename*, the TLES files or the internet."""
+    uris, open_func = _get_uris_and_open_func(filename=filename)
     tle = _get_first_tle(uris, open_func, platform=platform)
     if not tle:
         raise KeyError("Found no TLE entry for '%s'" % platform)
@@ -269,12 +279,12 @@ def _find_tle_lines(platform, tle_file=None):
     return line1, line2
 
 
-def _get_uris_and_open_func(tle_file=None):
+def _get_uris_and_open_func(filename=None):
     """Get the uri's and the adequate file open call for the TLE files."""
     local_tle_path = _get_local_tle_path_from_env()
 
-    if tle_file:
-        uris, open_func = _get_tle_file_uris_and_open_method(tle_file)
+    if filename:
+        uris, open_func = _get_file_uris_and_open_method(filename)
     elif local_tle_path:
         uris, open_func = _get_local_uris_and_open_method(local_tle_path)
     else:
@@ -282,15 +292,15 @@ def _get_uris_and_open_func(tle_file=None):
     return uris, open_func
 
 
-def _get_tle_file_uris_and_open_method(tle_file):
-    if isinstance(tle_file, io.StringIO):
-        uris = (tle_file,)
+def _get_file_uris_and_open_method(filename):
+    if isinstance(filename, io.StringIO):
+        uris = (filename,)
         open_func = _dummy_open_stringio
-    elif "ADMIN_MESSAGE" in tle_file:
-        uris = (io.StringIO(read_tle_from_mmam_xml_file(tle_file)),)
+    elif "ADMIN_MESSAGE" in filename:
+        uris = (io.StringIO(read_tle_from_mmam_xml_file(filename)),)
         open_func = _dummy_open_stringio
     else:
-        uris = (tle_file,)
+        uris = (filename,)
         open_func = _open
     return uris, open_func
 

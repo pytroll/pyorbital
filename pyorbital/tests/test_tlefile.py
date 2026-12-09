@@ -497,7 +497,7 @@ class TLETest(unittest.TestCase):
             with open(fname, "w") as fid:
                 fid.write(tle_xml)
             with pytest.warns(DeprecationWarning, match="read_elements"):
-                tle = Tle("", tle_file=fname)
+                tle = Tle("", filename=fname)
         self.check_example(tle)
 
 

@@ -167,14 +167,9 @@ class Orbital(object):
 
     def __init__(self, satellite, filename=None, line1=None, line2=None, elements=None, tle_file=None):
         """Initialize the class."""
-        from pyorbital.elements import read_elements
+        from pyorbital.elements import _handle_deprecated_tle_file, read_elements
 
-        if tle_file is not None:
-            if filename is not None:
-                raise ValueError("Give either 'filename' or the deprecated 'tle_file', not both")
-            warnings.warn("The 'tle_file' keyword argument of Orbital is deprecated, use 'filename' instead.",
-                          DeprecationWarning, stacklevel=2)
-            filename = tle_file
+        filename = _handle_deprecated_tle_file(filename, tle_file, "Orbital")
 
         satellite = satellite.upper()
         self.satellite_name = satellite

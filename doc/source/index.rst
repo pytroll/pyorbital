@@ -131,15 +131,16 @@ this isn't possible, so pass the elements object on instead of the TLE lines.
 .. note::
 
    Reading files with the :class:`pyorbital.tlefile.Tle` class, e.g.
-   ``Tle(platform, tle_file=filename)``, is deprecated, and gives a
+   ``Tle(platform, filename=filename)``, is deprecated, and gives a
    :class:`DeprecationWarning`. The class reads only TLE data, and raises
    a :class:`ValueError` for OMM files. Use
    :func:`~pyorbital.elements.read_elements` instead. Creating
    :class:`~pyorbital.tlefile.Tle` instances from TLE lines with
    ``Tle(platform, line1=line1, line2=line2)`` is still supported.
 
-   The ``tle_file`` keyword argument of :class:`~pyorbital.orbital.Orbital`
-   is deprecated in favor of ``filename``.
+   The ``tle_file`` keyword argument of :class:`~pyorbital.orbital.Orbital`,
+   :func:`pyorbital.tlefile.read` and :class:`~pyorbital.tlefile.Tle` is
+   deprecated in favor of ``filename``.
 
 The :mod:`pyorbital.omm` module can also be used directly to parse and
 write the data:

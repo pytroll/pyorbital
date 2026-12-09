@@ -465,28 +465,39 @@ class Downloader(object):
 
     def fetch_plain_tle(self):
         """Fetch plain text-formated TLE data."""
-        tles = {}
         if "fetch_plain_tle" in self.config["downloaders"]:
             sources = self.config["downloaders"]["fetch_plain_tle"]
-            for source in sources:
-                tles[source] = []
-                failures = []
-                for uri in sources[source]:
-                    try:
-                        req = requests.get(uri, timeout=15)  # 15 seconds
-                    except requests.exceptions.Timeout:
-                        logging.error(f"Failed to make request to {str(uri)} within 15 seconds!")
-                        req = None
-                    if req and req.status_code == 200:
-                        tles[source] += _parse_elements_for_downloader((req.text,), io.StringIO)
-                    else:
-                        failures.append(uri)
-                if len(failures) > 0:
-                    logging.error(
-                        "Could not fetch TLEs from %s, %d failure(s): [%s]",
-                        source, len(failures), ", ".join(failures))
-                logging.info("Downloaded %d TLEs from %s", len(tles[source]), source)
+            return self._fetch_plain_tle_for_sources(sources)
+        return {}
+
+
+    @staticmethod
+    def _fetch_plain_tle_for_sources(sources):
+        tles = {}
+        for source in sources:
+            tles[source] = []
+            failures = []
+            for uri in sources[source]:
+                req = Downloader._fetch_uri(uri)
+                if req and req.status_code == 200:
+                    tles[source] += _parse_elements_for_downloader((req.text,), io.StringIO)
+                else:
+                    failures.append(uri)
+            if len(failures) > 0:
+                logging.error(
+                    "Could not fetch TLEs from %s, %d failure(s): [%s]",
+                    source, len(failures), ", ".join(failures))
+            logging.info("Downloaded %d TLEs from %s", len(tles[source]), source)
         return tles
+
+    @staticmethod
+    def _fetch_uri(uri):
+        try:
+            req = requests.get(uri, timeout=15)  # 15 seconds
+        except requests.exceptions.Timeout:
+            logging.error(f"Failed to make request to {str(uri)} within 15 seconds!")
+            req = None
+        return req
 
     def fetch_spacetrack(self):
         """Fetch TLE or OMM data from Space-Track.
@@ -499,14 +510,7 @@ class Downloader(object):
         login_url = "https://www.space-track.org/ajaxauth/login"
         satids = ",".join([str(key) for key in self.config["platforms"]])
         data_format = spacetrack_config.get("format", "tle")
-        if data_format == "tle":
-            download_url = ("https://www.space-track.org/basicspacedata/query/"
-                            f"class/tle_latest/ORDINAL/1/NORAD_CAT_ID/{satids}/format/tle")
-        elif data_format == "json":
-            download_url = ("https://www.space-track.org/basicspacedata/query/"
-                            f"class/gp/NORAD_CAT_ID/{satids}/format/json")
-        else:
-            raise ValueError(f"Unsupported Space-Track format {data_format!r}, use 'tle' or 'json'")
+        download_url = self._get_spacetrack_download_url(data_format, satids)
 
         user = spacetrack_config["user"]
         password = spacetrack_config["password"]
@@ -531,6 +535,18 @@ class Downloader(object):
         logging.info("Downloaded %d TLEs from %s", len(tles), "spacetrack")
 
         return tles
+
+    @staticmethod
+    def _get_spacetrack_download_url(data_format, satids):
+        if data_format == "tle":
+            download_url = ("https://www.space-track.org/basicspacedata/query/"
+                            f"class/tle_latest/ORDINAL/1/NORAD_CAT_ID/{satids}/format/tle")
+        elif data_format == "json":
+            download_url = ("https://www.space-track.org/basicspacedata/query/"
+                            f"class/gp/NORAD_CAT_ID/{satids}/format/json")
+        else:
+            raise ValueError(f"Unsupported Space-Track format {data_format!r}, use 'tle' or 'json'")
+        return download_url
 
     def read_files(self):
         """Read TLE and OMM data from files.
@@ -695,20 +711,25 @@ class SQLiteTLE(object):
         self.updated = False
 
         with self.db:
-            # Create platform_names table if it doesn't exist
-            if not table_exists(self.db, "platform_names"):
-                self.db.execute("CREATE TABLE platform_names " + PLATFORM_NAMES_TABLE)
-                logging.info("Created database table 'platform_names'")
+            self._create_platform_names_table_if_not_exists()
             legacy_tables = self._legacy_tables()
-            if not table_exists(self.db, MEAN_ELEMENTS_TABLE_NAME):
-                self.db.execute(f"CREATE TABLE {MEAN_ELEMENTS_TABLE_NAME} {MEAN_ELEMENTS_TABLE}")
-                logging.info("Created database table '%s'", MEAN_ELEMENTS_TABLE_NAME)
-                if not legacy_tables:
-                    self._set_schema_version(DB_SCHEMA_VERSION)
+            self._create_mean_elements_table_if_not_exists(legacy_tables)
         if legacy_tables and not self.is_migrated:
             logging.warning("The database has %d table(s) in the legacy TLE format. New data are stored only "
                             "in the '%s' table. Migrate the old data with 'fetch_tles --migrate-db'.",
                             len(legacy_tables), MEAN_ELEMENTS_TABLE_NAME)
+
+    def _create_platform_names_table_if_not_exists(self):
+        if not table_exists(self.db, "platform_names"):
+            self.db.execute("CREATE TABLE platform_names " + PLATFORM_NAMES_TABLE)
+            logging.info("Created database table 'platform_names'")
+
+    def _create_mean_elements_table_if_not_exists(self, legacy_tables):
+        if not table_exists(self.db, MEAN_ELEMENTS_TABLE_NAME):
+            self.db.execute(f"CREATE TABLE {MEAN_ELEMENTS_TABLE_NAME} {MEAN_ELEMENTS_TABLE}")
+            logging.info("Created database table '%s'", MEAN_ELEMENTS_TABLE_NAME)
+            if not legacy_tables:
+                self._set_schema_version(DB_SCHEMA_VERSION)
 
     @property
     def platforms(self):
@@ -813,22 +834,25 @@ class SQLiteTLE(object):
         counts = {}
         with self.db:
             for table in self._legacy_tables():
-                query = f"SELECT epoch, tle, insertion_time, source FROM '{table}' ORDER BY epoch"  # nosec
-                rows = self.db.execute(query).fetchall()  # nosec
-                migrated = 0
-                for _epoch, tle_text, insertion_time, source in rows:
-                    try:
-                        line1, line2 = tle_text.strip().split("\n")
-                        tle = Tle("", line1=line1, line2=line2)
-                    except (ValueError, ChecksumError) as err:
-                        logging.warning("Skipping invalid TLE in table '%s': %s", table, str(err))
-                        continue
-                    if self._insert(tle, tle.to_omm_dict(), source, insertion_time):
-                        migrated += 1
-                counts[table] = (migrated, len(rows))
-                logging.info("Migrated %d of %d entries from legacy table '%s'", migrated, len(rows), table)
+                counts[table] = self._migrate_legacy_table(table)
             self._set_schema_version(DB_SCHEMA_VERSION)
         return counts
+
+    def _migrate_legacy_table(self, table):
+        query = f"SELECT epoch, tle, insertion_time, source FROM '{table}' ORDER BY epoch"  # nosec
+        rows = self.db.execute(query).fetchall()  # nosec
+        migrated = 0
+        for _epoch, tle_text, insertion_time, source in rows:
+            try:
+                line1, line2 = tle_text.strip().split("\n")
+                tle = Tle("", line1=line1, line2=line2)
+            except (ValueError, ChecksumError) as err:
+                logging.warning("Skipping invalid TLE in table '%s': %s", table, str(err))
+                continue
+            if self._insert(tle, tle.to_omm_dict(), source, insertion_time):
+                migrated += 1
+        logging.info("Migrated %d of %d entries from legacy table '%s'", migrated, len(rows), table)
+        return (migrated, len(rows))
 
     def write_files(self):
         """Write the latest orbital elements of all the platforms to files.

@@ -1,17 +1,32 @@
-# Settings for the TLE dataset
+# Settings for the TLE/OMM dataset
 database:
   # Path to the dataset where all the data are saved.
   path: /tmp/tle.db
+  # Copy the data from a database created with a pyorbital version without OMM support
+  # to the current format before downloading new data. The same can be done once with
+  # the "--migrate-db" command-line option. Default: False
+  # migrate_legacy_db: True
 
+# Either a single writer, or a list of writers
 text_writer:
   # Directory to save to. Created if missing.
-  output_dir: "/tmp/%Y-%m"
-  # Pattern of the filenames to write.
-  filename_pattern: "tle_%Y%m%d_%H%M.txt"
-  # Write the platform name before the TLE data. Default: False.
-  write_name: False
-  # Write the text file after every invocation. Default: False
-  write_always: False
+  - output_dir: "/tmp/%Y-%m"
+    # Pattern of the filenames to write.
+    filename_pattern: "tle_%Y%m%d_%H%M.txt"
+    # Output format: tle, kvn, xml or json. Default: tle
+    output_format: tle
+    # Write the platform name before the TLE data. Default: False.
+    write_name: False
+    # Write the text file after every invocation. Default: False
+    write_always: False
+  # Write the data in OMM JSON format to a separate file for each platform,
+  # using the {platform_name} and/or {norad_cat_id} placeholders
+  - output_dir: "/tmp/%Y-%m"
+    filename_pattern: "omm_{norad_cat_id}_%Y%m%d_%H%M.json"
+    output_format: json
+    # ORIGINATOR to use in the OMM header when the data don't have one, e.g. if they came from TLEs.
+    # Default: UNKNOWN
+    originator: PYTROLL
 
 platforms:
   # Satellite NORAD ID numbers and corresponding platform names
@@ -37,19 +52,25 @@ downloaders:
       - http://oiswww.eumetsat.int/metopTLEs/html/data_out/latest_npp_tle.txt
     celestrak:  # This is a name used for the source in logs
       - https://www.celestrak.com/NORAD/elements/weather.txt
+    celestrak_omm:  # The data format (TLE or OMM in KVN, XML or JSON format) is detected automatically
+      - https://celestrak.org/NORAD/elements/gp.php?GROUP=weather&FORMAT=json
   fetch_spacetrack:
     user: <username>
     password: <password>
+    # Data format to download: tle or json (OMM). Default: tle
+    format: json
   read_xml_admin_messages:
     # Direct reception data from Metop satellites have Eumetsat admin messages in them.  This can be used
     #   to read the TLEs from the XML variants
     paths:
       - /path/to/xml/admin/messages/*ADMIN_MESSAGE*xml
-  read_tle_files:
-    # For "kickstarting" the database, local files can also be added
+  read_files:  # Was called 'read_tle_files' in older versions
+    # For "kickstarting" the database, local files can also be added.
+    # The files can contain TLE or OMM (KVN, XML or JSON) data.
     paths:
       - /path/to/a/file/tle.txt
       - /path/to/many/files/tle*.txt
+      - /path/to/omm/files/*.json
   fetch_n2yo:
     api_key: <api_key>
 

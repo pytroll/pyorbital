@@ -451,7 +451,8 @@ class TLETest(unittest.TestCase):
         try:
             os.write(filehandle, "\n".join([LINE0, LINE1, LINE2]).encode("utf-8"))
             os.close(filehandle)
-            tle = Tle("ISS (ZARYA)", filename)
+            with pytest.warns(DeprecationWarning, match="read_elements"):
+                tle = Tle("ISS (ZARYA)", filename)
             self.check_example(tle)
         finally:
             os.remove(filename)
@@ -464,7 +465,8 @@ class TLETest(unittest.TestCase):
         try:
             os.write(filehandle, NOAA19_3LINES.encode("utf-8"))
             os.close(filehandle)
-            tle = Tle("NOAA-19", filename)
+            with pytest.warns(DeprecationWarning, match="read_elements"):
+                tle = Tle("NOAA-19", filename)
             assert tle.satnumber == "33591"
         finally:
             os.remove(filename)
@@ -477,7 +479,8 @@ class TLETest(unittest.TestCase):
         try:
             os.write(filehandle, NOAA19_2LINES.encode("utf-8"))
             os.close(filehandle)
-            tle = Tle("NOAA-19", filename)
+            with pytest.warns(DeprecationWarning, match="read_elements"):
+                tle = Tle("NOAA-19", filename)
             assert tle.satnumber == "33591"
         finally:
             os.remove(filename)
@@ -493,7 +496,8 @@ class TLETest(unittest.TestCase):
             fname = os.path.join(save_dir.name, "20210420_Metop-B_ADMIN_MESSAGE_NO_127.xml")
             with open(fname, "w") as fid:
                 fid.write(tle_xml)
-            tle = Tle("", tle_file=fname)
+            with pytest.warns(DeprecationWarning, match="read_elements"):
+                tle = Tle("", tle_file=fname)
         self.check_example(tle)
 
 

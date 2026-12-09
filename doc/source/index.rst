@@ -107,13 +107,36 @@ everywhere a TLE file can, including the :envvar:`TLES` environment variable:
     >>> from pyorbital.orbital import Orbital
     >>> orb = Orbital("NOAA 20", tle_file="/path/to/noaa20_omm.json")
 
+To read the elements without creating an :class:`~pyorbital.orbital.Orbital`
+instance, use :func:`pyorbital.elements.read_elements`. It detects the format
+and returns a :class:`pyorbital.tlefile.Tle` instance for TLE data, or a
+:class:`pyorbital.omm.OMM` instance for OMM data. Both inherit from
+:class:`pyorbital.elements.MeanElements` and have the same element
+attributes. The elements can be passed on to
+:class:`~pyorbital.orbital.Orbital`:
+
+    >>> from pyorbital.elements import read_elements
+    >>> elements = read_elements("NOAA 20", filename="/path/to/noaa20_omm.json")
+    >>> orb = Orbital("NOAA 20", elements=elements)
+
 The entry is matched by the ``OBJECT_NAME`` of the message, or by the
-``NORAD_CAT_ID`` given for the platform in ``platforms.txt``. The returned
-:class:`pyorbital.omm.OMM` object has the same attributes as
-:class:`pyorbital.tlefile.Tle`, plus the OMM metadata (``object_name``,
-``object_id``, ``originator`` and ``creation_date``). When the data can be
-represented as a TLE, the corresponding TLE lines are available as
-``line1`` and ``line2``.
+``NORAD_CAT_ID`` given for the platform in ``platforms.txt``. The
+:class:`~pyorbital.omm.OMM` object also has the OMM metadata
+(``object_name``, ``object_id``, ``originator`` and ``creation_date``),
+and all the keywords are available with ``to_omm_dict()``. When the data can
+be represented as a TLE, the corresponding TLE lines are generated as
+``line1`` and ``line2``. For satellites with catalog numbers above 339999
+this isn't possible, so pass the elements object on instead of the TLE lines.
+
+.. note::
+
+   Reading files with the :class:`pyorbital.tlefile.Tle` class, e.g.
+   ``Tle(platform, tle_file=filename)``, is deprecated, and gives a
+   :class:`DeprecationWarning`. The class reads only TLE data, and raises
+   a :class:`ValueError` for OMM files. Use
+   :func:`~pyorbital.elements.read_elements` instead. Creating
+   :class:`~pyorbital.tlefile.Tle` instances from TLE lines with
+   ``Tle(platform, line1=line1, line2=line2)`` is still supported.
 
 The :mod:`pyorbital.omm` module can also be used directly to parse and
 write the data:
@@ -388,6 +411,12 @@ Orbital computations
 .. automodule:: pyorbital.orbital
    :members:
    :undoc-members:
+
+Mean elements
+^^^^^^^^^^^^^
+
+.. automodule:: pyorbital.elements
+   :members:
 
 TLE handling
 ^^^^^^^^^^^^

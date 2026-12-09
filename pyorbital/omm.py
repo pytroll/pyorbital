@@ -16,7 +16,7 @@ Only mean elements usable with the SGP4/SDP4 propagator are supported.
    in these fields as-is, so that convention is used here as well.
 
 This module only handles the parsing and formatting of the messages. The
-platform name lookups are done in :mod:`pyorbital.tlefile`.
+platform name lookups are done in :mod:`pyorbital.elements`.
 """
 
 import json
@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET  # nosec - only used for writing XML
 
 import defusedxml.ElementTree as DET
 import numpy as np
+
+from pyorbital.elements import MeanElements
 
 DEFAULT_OMM_VERSION = "3.0"
 
@@ -308,11 +310,11 @@ def validate(record):
         warnings.warn(f"OMM REF_FRAME is {ref_frame!r}, SGP4 expects TEME", stacklevel=3)
 
 
-class OMM:
+class OMM(MeanElements):
     """Orbital mean elements from a CCSDS Orbit Mean-Elements Message.
 
-    The instance has the same attributes as :class:`pyorbital.tlefile.Tle`, so it can be used
-    everywhere a Tle instance is used, for example in :class:`pyorbital.orbital.Orbital`.
+    The elements are available with the same attributes as for :class:`pyorbital.tlefile.Tle`,
+    see :class:`pyorbital.elements.MeanElements`.
     """
 
     def __init__(self, record, platform=None, source_format="json"):
@@ -326,11 +328,12 @@ class OMM:
         """
         record = _coerce_record(record)
         validate(record)
-        self._record = {**_DEFAULTS, **record}
-        self._source_format = source_format
+        record = {**_DEFAULTS, **record}
         if platform is None:
-            platform = self._record.get("OBJECT_NAME", "")
-        self._platform = platform.strip().upper()
+            platform = record.get("OBJECT_NAME", "")
+        super().__init__(platform)
+        self._record = record
+        self._source_format = source_format
 
         for key, attr in OMM_TO_TLE_ATTRIBUTES.items():
             setattr(self, attr, self._record[key])
@@ -340,11 +343,6 @@ class OMM:
             self._record.get("OBJECT_ID"))
         self.epoch_year = f"{_epoch_year(self.epoch) % 100:02d}"
         self.epoch_day = _epoch_day_of_year(self.epoch)
-
-    @property
-    def platform(self):
-        """Return satellite platform name."""
-        return self._platform
 
     @property
     def object_name(self):
@@ -371,47 +369,12 @@ class OMM:
         """Return the format the data were read from."""
         return self._source_format
 
-    @property
-    def line1(self):
-        """Return the first line of the corresponding TLE.
-
-        Raises ValueError if the data can't be represented as a TLE.
-        """
-        return to_tle_lines(self._record)[0]
-
-    @property
-    def line2(self):
-        """Return the second line of the corresponding TLE.
-
-        Raises ValueError if the data can't be represented as a TLE.
-        """
-        return to_tle_lines(self._record)[1]
-
     def to_omm_dict(self):
         """Return the OMM keywords and values as a dictionary."""
         record = dict(self._record)
         if "COMMENT" in record:
             record["COMMENT"] = list(record["COMMENT"])
         return record
-
-    def to_dict(self):
-        """Return the parsed elements as a dictionary, with the same keys as :meth:`Tle.to_dict`."""
-        try:
-            line1, line2 = to_tle_lines(self._record)
-        except ValueError:
-            line1, line2 = None, None
-        attrs = ("satnumber", "classification", "id_launch_year", "id_launch_number", "id_launch_piece",
-                 "epoch_year", "epoch_day", "epoch", "mean_motion_derivative", "mean_motion_sec_derivative",
-                 "bstar", "ephemeris_type", "element_number", "inclination", "right_ascension",
-                 "eccentricity", "arg_perigee", "mean_anomaly", "mean_motion", "orbit")
-        return {"platform": self.platform, **{attr: getattr(self, attr) for attr in attrs},
-                "line1": line1, "line2": line2}
-
-    def __str__(self):
-        """Format the class data for printing."""
-        import pprint
-        public = {key: val for key, val in self.__dict__.items() if not key.startswith("_")}
-        return pprint.pformat(public)
 
 
 def _epoch_year(epoch):

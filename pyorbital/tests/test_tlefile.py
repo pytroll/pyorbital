@@ -1020,7 +1020,8 @@ class TestDownloaderOMM:
         assert "rename it to 'read_files'" in caplog.text
 
         with pytest.warns(DeprecationWarning, match=r"use Downloader.read_files\(\) instead"):
-            res = self.dl.read_tle_files()
+            with pytest.warns(DeprecationWarning, match="rename it to 'read_files'"):
+                res = self.dl.read_tle_files()
         assert [elem.satnumber for elem in res] == ["25544"]
 
     def test_read_files_both_configurations(self, tmp_path):

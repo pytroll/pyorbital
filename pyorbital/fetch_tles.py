@@ -7,7 +7,7 @@ import logging.config
 
 import yaml
 
-from pyorbital.tlefile import Downloader, SQLiteTLE
+from pyorbital.tlefile import LEGACY_READ_FILES_DOWNLOADER, Downloader, SQLiteTLE
 
 
 def read_config(config_fname):
@@ -45,6 +45,8 @@ def run(args=None):
 
     logging.info("Start downloading TLEs")
     for dl_ in config["downloaders"]:
+        if dl_ == LEGACY_READ_FILES_DOWNLOADER:
+            dl_ = "read_files"
         fetcher = getattr(downloader, dl_)
         tles = fetcher()
         if isinstance(tles, dict):

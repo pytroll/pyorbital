@@ -453,6 +453,9 @@ MEAN_ELEMENTS_TABLE = ("(" + ", ".join(f"{col} {col_type}" for col, _, col_type 
                        " primary key (norad_cat_id, epoch))")
 
 
+LEGACY_READ_FILES_DOWNLOADER = "read_tle_files"
+
+
 class Downloader(object):
     """Class for downloading TLE data."""
 
@@ -529,12 +532,13 @@ class Downloader(object):
 
         return tles
 
-    def read_tle_files(self):
+    def read_files(self):
         """Read TLE and OMM data from files.
 
-        The format of each file is detected automatically.
+        The format of each file is detected automatically. The files are configured in the
+        ``read_files`` downloader configuration, or in the deprecated ``read_tle_files`` one.
         """
-        paths = self.config["downloaders"]["read_tle_files"]["paths"]
+        paths = self._get_read_files_config()["paths"]
 
         # Collect filenames
         fnames = collect_filenames(paths)
@@ -542,6 +546,27 @@ class Downloader(object):
         logging.info("Loaded %d TLEs from local files", len(tles))
 
         return tles
+
+    def read_tle_files(self):
+        """Read TLE and OMM data from files.
+
+        Deprecated, use :meth:`read_files` instead.
+        """
+        warnings.warn("Downloader.read_tle_files() is deprecated, use Downloader.read_files() instead.",
+                      DeprecationWarning, stacklevel=2)
+        return self.read_files()
+
+    def _get_read_files_config(self):
+        downloaders = self.config["downloaders"]
+        if LEGACY_READ_FILES_DOWNLOADER not in downloaders:
+            return downloaders["read_files"]
+        if "read_files" in downloaders:
+            raise ValueError("Both 'read_files' and the deprecated 'read_tle_files' downloaders are configured, "
+                             "use only 'read_files'.")
+        msg = "The 'read_tle_files' downloader configuration is deprecated, rename it to 'read_files'."
+        logging.warning(msg)
+        warnings.warn(msg, DeprecationWarning, stacklevel=3)
+        return downloaders[LEGACY_READ_FILES_DOWNLOADER]
 
     def read_xml_admin_messages(self):
         """Read Eumetsat admin messages in XML format."""

@@ -8,7 +8,7 @@ import logging
 import os
 import time
 import unittest
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from tempfile import mkstemp
 from unittest import mock
@@ -673,7 +673,7 @@ class TestDownloader:
                       (LINE0, LINE1, LINE2, "", ""),
                       ]
     )
-    def test_read_tle_files(self, tle_lines):
+    def test_read_files(self, tle_lines):
         """Test reading TLE files from a file system."""
         from tempfile import TemporaryDirectory
 
@@ -690,11 +690,11 @@ class TestDownloader:
             # Use a wildcard to collect files (passed to glob)
             starred_fname = os.path.join(save_dir.name, "tle*txt")
             self.dl.config["downloaders"] = {
-                "read_tle_files": {
+                "read_files": {
                     "paths": [fname, nonexistent, starred_fname]
                 }
             }
-            res = self.dl.read_tle_files()
+            res = self.dl.read_files()
         assert len(res) == 2
         assert res[0].line1 == LINE1
         assert res[0].line2 == LINE2
@@ -999,15 +999,36 @@ class TestDownloaderOMM:
         assert res[1].source_format == "kvn"
         assert res[3].source_format == "xml"
 
-    def test_read_tle_files_detects_omm(self, tmp_path):
+    def test_read_files_detects_omm(self, tmp_path):
         """Test reading local TLE and OMM files."""
         from pyorbital.tests.test_omm import TEST_JSON_STRINGS
 
         (tmp_path / "tle.txt").write_text("\n".join((LINE1, LINE2)) + "\n")
         (tmp_path / "omm.json").write_text(TEST_JSON_STRINGS)
-        self.dl.config["downloaders"] = {"read_tle_files": {"paths": [str(tmp_path / "*")]}}
-        res = self.dl.read_tle_files()
+        self.dl.config["downloaders"] = {"read_files": {"paths": [str(tmp_path / "*")]}}
+        res = self.dl.read_files()
         assert sorted(elem.satnumber for elem in res) == ["25544", "89123"]
+
+    def test_read_tle_files_deprecated(self, tmp_path, caplog):
+        """Test that the deprecated 'read_tle_files' configuration and method still work."""
+        (tmp_path / "tle.txt").write_text("\n".join((LINE1, LINE2)) + "\n")
+        self.dl.config["downloaders"] = {"read_tle_files": {"paths": [str(tmp_path / "*")]}}
+
+        with pytest.warns(DeprecationWarning, match="rename it to 'read_files'"):
+            res = self.dl.read_files()
+        assert [elem.satnumber for elem in res] == ["25544"]
+        assert "rename it to 'read_files'" in caplog.text
+
+        with pytest.warns(DeprecationWarning, match=r"use Downloader.read_files\(\) instead"):
+            res = self.dl.read_tle_files()
+        assert [elem.satnumber for elem in res] == ["25544"]
+
+    def test_read_files_both_configurations(self, tmp_path):
+        """Test that configuring both 'read_files' and 'read_tle_files' is an error."""
+        paths = {"paths": [str(tmp_path / "*")]}
+        self.dl.config["downloaders"] = {"read_files": paths, "read_tle_files": paths}
+        with pytest.raises(ValueError, match="use only 'read_files'"):
+            self.dl.read_files()
 
     @pytest.mark.parametrize(("data_format", "url_part", "text"), [
         (None, "class/tle_latest/ORDINAL/1/NORAD_CAT_ID/89123/format/tle", "TLE"),
@@ -1260,8 +1281,12 @@ def _iss_tle():
     return Tle("", line1=LINE1, line2=LINE2)
 
 
-def test_fetch_tles_run(tmp_path):
-    """Test running the fetch_tles script with local files and legacy database migration."""
+@pytest.mark.parametrize("downloader", ["read_files", "read_tle_files"])
+def test_fetch_tles_run(tmp_path, downloader):
+    """Test running the fetch_tles script with local files and legacy database migration.
+
+    The deprecated 'read_tle_files' downloader configuration is still supported.
+    """
     import yaml
 
     from pyorbital.fetch_tles import run
@@ -1275,12 +1300,16 @@ def test_fetch_tles_run(tmp_path):
         "text_writer": [{"output_dir": str(tmp_path / "out"), "filename_pattern": "elements.kvn",
                          "output_format": "kvn", "write_always": True}],
         "platforms": {25544: "ISS", 89123: "TEST-1"},
-        "downloaders": {"read_tle_files": {"paths": [str(tmp_path / "omm.json")]}},
+        "downloaders": {downloader: {"paths": [str(tmp_path / "omm.json")]}},
     }
     config_fname = tmp_path / "config.yaml"
     config_fname.write_text(yaml.safe_dump(config))
 
-    run([str(config_fname), "--migrate-db"])
+    expect_warning = nullcontext()
+    if downloader == "read_tle_files":
+        expect_warning = pytest.warns(DeprecationWarning, match="rename it to 'read_files'")
+    with expect_warning:
+        run([str(config_fname), "--migrate-db"])
 
     from pyorbital.omm import parse
     records = parse((tmp_path / "out" / "elements.kvn").read_text())

@@ -64,7 +64,7 @@ downloaders:
     #   to read the TLEs from the XML variants
     paths:
       - /path/to/xml/admin/messages/*ADMIN_MESSAGE*xml
-  read_tle_files:
+  read_files:  # Was called 'read_tle_files' in older versions
     # For "kickstarting" the database, local files can also be added.
     # The files can contain TLE or OMM (KVN, XML or JSON) data.
     paths:

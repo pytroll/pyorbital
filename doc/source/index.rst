@@ -221,7 +221,9 @@ space. Each table is named after a satellite ID, and the IDs are listed in the
 
 Alternatively, keep the old database as an archive and point the
 configuration to a new database file. The new database can be seeded with
-existing TLE files using the ``read_tle_files`` downloader.
+existing TLE and OMM files using the ``read_files`` downloader. In older
+versions it was called ``read_tle_files``; that name still works, but is
+deprecated.
 
 Computing satellite position
 ----------------------------

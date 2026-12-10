@@ -343,36 +343,22 @@ class Orbital(object):
     def get_orbit_number(self, utc_time, tbus_style=False, as_float=False):
         """Calculate orbit number at specified time.
 
+        The orbit number increases by one at each ascending node. Its integer
+        part is estimated from the TLE revolution number and mean motion, and
+        its fractional part is the fraction of time elapsed between the
+        ascending nodes before and after *utc_time*. The orbit number thus
+        changes exactly when the satellite crosses the equator northwards,
+        consistently with its computed position.
+
         Args:
             utc_time: UTC time as a datetime.datetime object.
             tbus_style: If True, use TBUS-style orbit numbering (TLE orbit number + 1)
             as_float: Return a continuous orbit number as float.
         """
         utc_time = np.datetime64(utc_time)
-        try:
-            dt = astronomy._days(utc_time - self.orbit_elements.an_time)
-            orbit_period = astronomy._days(self.orbit_elements.an_period)
-        except AttributeError:
-            pos_epoch, vel_epoch = self.get_position(self.tle.epoch,
-                                                     normalize=False)
-            if np.abs(pos_epoch[2]) > 1 or not vel_epoch[2] > 0:
-                # Epoch not at ascending node
-                self.orbit_elements.an_time = self.get_last_an_time(
-                    self.tle.epoch)
-            else:
-                # Epoch at ascending node (z < 1 km) and positive v_z
-                self.orbit_elements.an_time = self.tle.epoch
-
-            self.orbit_elements.an_period = self.orbit_elements.an_time - \
-                self.get_last_an_time(self.orbit_elements.an_time
-                                      - np.timedelta64(10, "m"))
-
-            dt = astronomy._days(utc_time - self.orbit_elements.an_time)
-            orbit_period = astronomy._days(self.orbit_elements.an_period)
-
-        orbit = self.tle.orbit + dt / orbit_period + \
-            self.tle.mean_motion_derivative * dt ** 2 + \
-            self.tle.mean_motion_sec_derivative * dt ** 3
+        last_an, next_an = self._get_ascending_node_interval(utc_time)
+        orbit = np.round(self._estimate_orbit_number(last_an)) + \
+            (utc_time - last_an) / (next_an - last_an)
         if not as_float:
             orbit = int(orbit)
 
@@ -380,6 +366,52 @@ class Orbital(object):
             orbit += 1
 
         return orbit
+
+    def _get_ascending_node_interval(self, utc_time):
+        """Get the ascending nodes before (or at) and after *utc_time*."""
+        interval = getattr(self, "_ascending_node_interval", None)
+        if interval is not None and interval[0] <= utc_time < interval[1]:
+            return interval
+
+        last_an = self.get_last_an_time(utc_time)
+        while True:
+            # The next node is about one nodal period later: search back from
+            # a quarter of a period beyond it.
+            next_an = self.get_last_an_time(last_an + self._get_an_period() * 5 // 4)
+            if utc_time < next_an:
+                break
+            last_an = next_an
+        self._ascending_node_interval = (last_an, next_an)
+        return self._ascending_node_interval
+
+    def _get_an_period(self):
+        """Get the nodal period near the TLE epoch."""
+        try:
+            return self.orbit_elements.an_period
+        except AttributeError:
+            pass
+        pos_epoch, vel_epoch = self.get_position(self.tle.epoch,
+                                                 normalize=False)
+        if np.abs(pos_epoch[2]) > 1 or not vel_epoch[2] > 0:
+            # Epoch not at ascending node
+            self.orbit_elements.an_time = self.get_last_an_time(
+                self.tle.epoch)
+        else:
+            # Epoch at ascending node (z < 1 km) and positive v_z
+            self.orbit_elements.an_time = self.tle.epoch
+
+        self.orbit_elements.an_period = self.orbit_elements.an_time - \
+            self.get_last_an_time(self.orbit_elements.an_time
+                                  - np.timedelta64(10, "m"))
+        return self.orbit_elements.an_period
+
+    def _estimate_orbit_number(self, utc_time):
+        """Estimate the continuous orbit number from the TLE mean motion."""
+        orbit_period = astronomy._days(self._get_an_period())
+        dt = astronomy._days(utc_time - self.orbit_elements.an_time)
+        return self.tle.orbit + dt / orbit_period + \
+            self.tle.mean_motion_derivative * dt ** 2 + \
+            self.tle.mean_motion_sec_derivative * dt ** 3
 
     def get_next_passes(self, utc_time, length, lon, lat, alt,
                         tol=_CROSSING_TOLERANCE_SECONDS, horizon=0):

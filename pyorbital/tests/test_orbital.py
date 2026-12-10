@@ -125,6 +125,24 @@ class Test(unittest.TestCase):
         assert pos1[2] < 0
         assert pos2[2] > 0
 
+    def test_orbit_number_consistent_with_ascending_node(self):
+        """The orbit number must change exactly at the ascending node (#69)."""
+        sat = orbital.Orbital("sat",
+                              line1="1 44370U 19037F   20001.32119615  "
+                                    ".00004603  00000-0  11727-3 0  9993",
+                              line2="2 44370  45.0162 334.0694 0014940 "
+                                    "280.2831  79.6372 15.40966114 28640")
+        for days in (3, 9, 100):
+            an_time = sat.get_last_an_time(sat.tle.epoch + np.timedelta64(days, "D"))
+            orbit = sat.get_orbit_number(an_time, as_float=True)
+            assert orbit - np.round(orbit) == pytest.approx(0, abs=1e-4)
+            for seconds in range(-30, 31):
+                utc_time = an_time + np.timedelta64(seconds, "s")
+                z_km = sat.get_position(utc_time, normalize=False)[0][2]
+                fraction = sat.get_orbit_number(utc_time, as_float=True) % 1
+                if abs(z_km) > 1:
+                    assert (z_km > 0) == (fraction < 0.5), (days, seconds, z_km, fraction)
+
     def test_get_next_passes_apogee(self):
         """Regression test #22."""
         line1 = "1 24793U 97020B   18065.48735489  " \

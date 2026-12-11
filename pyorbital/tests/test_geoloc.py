@@ -2106,3 +2106,35 @@ def _earth_centred_vector(lon, lat):
     return np.array([prime_vertical * np.cos(lat) * np.cos(lon),
                      prime_vertical * np.cos(lat) * np.sin(lon),
                      prime_vertical * (1 - e2) * np.sin(lat)])
+
+
+@pytest.mark.parametrize("bad_shape", [(2048, 2), (4, 2), (3, 10), ()])
+def test_scan_geometry_rejects_invalid_fovs_shape(bad_shape):
+    """Reject fovs arrays whose leading dimension is not 2 instead of silently reshaping."""
+    fovs = np.zeros(bad_shape)
+    times = np.zeros(bad_shape[0] if bad_shape else 1)
+    with pytest.raises(ValueError, match=r"fovs must have shape \(2, \.\.\.\)"):
+        ScanGeometry(fovs, times)
+
+
+def test_geoloc_main_block_computes_continuous_avhrr_swath(capsys):
+    """Run geoloc.py as __main__ and verify it produces a valid AVHRR scanline."""
+    import runpy
+
+    ns = runpy.run_path(geoloc.__file__, run_name="__main__")
+    out = capsys.readouterr().out
+    assert out.strip()
+
+    sgeom = ns["sgeom"]
+    assert sgeom.fovs.shape == (2, 2048)
+    assert np.all(sgeom.fovs[1] == 0.0)
+
+    lons, lats, alts = geoloc.get_lonlatalt(ns["pixels_pos"], ns["s_times"])
+    assert lons.shape == lats.shape == alts.shape == (2048,)
+    assert np.all(np.isfinite(lons))
+    assert np.all(np.isfinite(lats))
+    np.testing.assert_allclose(alts, 0.0, atol=1e-2)
+    # Adjacent pixels along a single AVHRR scanline vary smoothly across the swath
+    # (a transposed (2048, 2) array alternates between swath edge and nadir by >50 deg).
+    assert np.max(np.abs(np.diff(lons))) < 1.0
+    assert np.max(np.abs(np.diff(lats))) < 1.0

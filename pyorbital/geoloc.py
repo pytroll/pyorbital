@@ -282,6 +282,8 @@ class ScanGeometry(object):
     def __init__(self, fovs, times, attitude=(0, 0, 0), lines_per_scan=1):
         """Initialize the class."""
         self.fovs = np.array(fovs)
+        if self.fovs.ndim < 1 or self.fovs.shape[0] != 2:
+            raise ValueError(f"fovs must have shape (2, ...), got {self.fovs.shape}")
         self.lines_per_scan = int(lines_per_scan)
         try:
             # assuming seconds
@@ -1301,8 +1303,8 @@ if __name__ == "__main__":
 
     # building the avhrr angles, 2048 pixels from +55.37 to -55.37 degrees
     avhrr = np.vstack(((np.arange(2048) - 1023.5) / 1024 * np.deg2rad(-55.37),
-                       np.zeros((2048,)))).transpose()
-    avhrr = np.tile(avhrr, [scanline_nb, 1])
+                       np.zeros((2048,))))
+    avhrr = np.tile(avhrr, [1, scanline_nb])
     # building the corresponding times array
     offset = np.arange(scanline_nb) * 0.1667
     times = (np.tile(np.arange(2048) * 0.000025 + 0.0025415, [scanline_nb, 1])
@@ -1312,5 +1314,6 @@ if __name__ == "__main__":
 
     # print the lonlats for the pixel positions
     s_times = sgeom.times(t)
-    pixels_pos = compute_pixels((noaa18_tle1, noaa18_tle2), sgeom, s_times)
+    pixels_pos = compute_pixels((noaa18_tle1, noaa18_tle2), sgeom, s_times,
+                                nadir_convention="geocentric")
     print(get_lonlatalt(pixels_pos, s_times))

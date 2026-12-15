@@ -125,6 +125,24 @@ class Test(unittest.TestCase):
         assert pos1[2] < 0
         assert pos2[2] > 0
 
+    def test_orbit_number_consistent_with_ascending_node(self):
+        """The orbit number must change exactly at the ascending node (#69)."""
+        sat = orbital.Orbital("sat",
+                              line1="1 44370U 19037F   20001.32119615  "
+                                    ".00004603  00000-0  11727-3 0  9993",
+                              line2="2 44370  45.0162 334.0694 0014940 "
+                                    "280.2831  79.6372 15.40966114 28640")
+        for days in (3, 9, 100):
+            an_time = sat.get_last_an_time(sat.tle.epoch + np.timedelta64(days, "D"))
+            orbit = sat.get_orbit_number(an_time)
+            assert sat.get_orbit_number(an_time, as_float=True) == orbit
+            assert sat.get_orbit_number(an_time - np.timedelta64(1, "us")) == orbit - 1
+            for seconds in range(-30, 31):
+                utc_time = an_time + np.timedelta64(seconds, "s")
+                z_km = sat.get_position(utc_time, normalize=False)[0][2]
+                expected = orbit if z_km >= 0 else orbit - 1
+                assert sat.get_orbit_number(utc_time) == expected, (days, seconds, z_km)
+
     def test_get_next_passes_apogee(self):
         """Regression test #22."""
         line1 = "1 24793U 97020B   18065.48735489  " \
@@ -508,6 +526,77 @@ def test_get_last_dn_time_is_a_descending_node(noaa_20):
     (_, _, pos_z), (_, _, vel_z) = noaa_20.get_position(result, normalize=False)
     assert abs(pos_z) < 1
     assert vel_z < 0
+
+
+@pytest.mark.parametrize(("method", "heading"), [("get_last_an_time", 1), ("get_last_dn_time", -1)])
+def test_last_node_time_is_the_first_microsecond_past_the_equator(noaa_20, method, heading):
+    """The node time is where the satellite changes hemisphere, wherever the search started."""
+    get_last_node_time = getattr(noaa_20, method)
+    node_time = get_last_node_time(np.datetime64("2024-06-25T11:00:18.000000"))
+
+    def z_position(utc_time):
+        return noaa_20.get_position(utc_time, normalize=False)[0][2]
+
+    assert z_position(node_time) * heading >= 0
+    assert z_position(node_time - np.timedelta64(1, "us")) * heading < 0
+    for milliseconds in (0, 1, 50, 100, 1000, 60000, 1800000):
+        assert get_last_node_time(node_time + np.timedelta64(milliseconds, "ms")) == node_time
+
+
+# Numpy does its arithmetic on times in whole numbers of their unit, so searching
+# for a node in a unit as coarse as these used to go on forever.
+@pytest.mark.parametrize("unit", ["D", "h", "m", "s", "ms", "ns"])
+@pytest.mark.parametrize("method", ["get_last_an_time", "get_last_dn_time", "get_orbit_number"])
+def test_node_search_does_not_depend_on_the_time_unit(noaa_20, method, unit):
+    """The same time gives the same answer whatever numpy unit it is expressed in."""
+    utc_time = np.datetime64("2024-06-25T11:10:12.345").astype(f"datetime64[{unit}]")
+
+    result = getattr(noaa_20, method)(utc_time)
+
+    assert result == getattr(noaa_20, method)(utc_time.astype("datetime64[us]"))
+
+
+def test_equatorial_crossing_time_accepts_times_in_seconds(noaa_20):
+    """The crossing time can be searched for between times of one second precision."""
+    tstart = np.datetime64("2024-06-25T10:00:00")
+    tend = np.datetime64("2024-06-25T11:00:00")
+
+    result = noaa_20.get_equatorial_crossing_time(tstart, tend, rtol=1e-12)
+
+    assert abs(np.datetime64(result) - noaa_20.get_last_an_time(tend)) < np.timedelta64(10, "ms")
+
+
+def test_orbit_number_does_not_depend_on_earlier_calls():
+    """Asking about another time first must not change the orbit number near a node."""
+    # At this time the satellite is 0.2 km south of the equator, heading north.
+    utc_time = np.datetime64("2020-01-02T07:02:44.843923")
+    minute = np.timedelta64(1, "m")
+
+    for other_time in (utc_time - minute, utc_time + minute):
+        sat = orbital.Orbital("sat",
+                              line1="1 44370U 19037F   20001.32119615  "
+                                    ".00004603  00000-0  11727-3 0  9993",
+                              line2="2 44370  45.0162 334.0694 0014940 "
+                                    "280.2831  79.6372 15.40966114 28640")
+        sat.get_orbit_number(other_time)
+        assert sat.get_orbit_number(utc_time) == 2878
+
+
+def test_orbit_number_of_a_nearly_equatorial_orbit():
+    """A satellite that hardly leaves the equatorial plane still has an orbit number."""
+    sat = orbital.Orbital("GEO",
+                          line1="1 28626U 05008A   06176.46683397 -.00000205  00000-0  10000-3 0  2190",
+                          line2="2 28626   0.0019 286.9433 0000335  13.7918  55.6504  1.00270176  4891")
+    an_time = sat.get_last_an_time(sat.tle.epoch + np.timedelta64(2, "D"))
+
+    orbit = sat.get_orbit_number(an_time)
+
+    assert sat.get_orbit_number(an_time, as_float=True) == orbit
+    assert orbit < sat.get_orbit_number(an_time + np.timedelta64(6, "h"), as_float=True) < orbit + 1
+    # The satellite is geostationary, so it completes one orbit a day. Its nodes
+    # are unevenly spaced, so allow for one orbit more or less.
+    orbit_after_ten_days = sat.get_orbit_number(sat.tle.epoch + np.timedelta64(10, "D"))
+    assert abs(orbit_after_ten_days - (sat.tle.orbit + 10)) <= 1
 
 
 def test_find_aos_is_the_satellite_rising_through_the_horizon(noaa_20):

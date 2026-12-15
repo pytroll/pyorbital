@@ -62,9 +62,9 @@ F = 1 / 298.257223563  # Earth flattening WGS-84
 A = 6378.137  # WGS84 Equatorial radius
 
 # How far back to step when hunting for the equator crossing before a given time,
-# and how close to the equatorial plane counts as having found it.
+# and how precisely in time to pin that crossing down once it is bracketed.
 _NODE_SEARCH_STEP = np.timedelta64(10, "m")
-_NODE_TOLERANCE_KM = 1
+_NODE_TIME_RESOLUTION = np.timedelta64(1, "us")
 
 # How far ahead to look for the next horizon crossing.
 _HORIZON_SEARCH_HOURS = 24
@@ -189,31 +189,50 @@ class Orbital(object):
         """
         heading = 1 if ascending else -1
 
-        later = np.datetime64(_get_tz_unaware_utctime(utc_time))
+        # Halving the search interval truncates to the unit of the times, so a
+        # coarser unit (e.g. seconds) could not get close to the crossing.
+        later = np.datetime64(_get_tz_unaware_utctime(utc_time)).astype("datetime64[us]")
         earlier = later - _NODE_SEARCH_STEP
         z_later = self._z_position(later)
         z_earlier = self._z_position(earlier)
 
-        while not (z_later * heading > 0 and z_earlier * heading < 0):
+        while not (z_later * heading >= 0 and z_earlier * heading < 0):
             z_later = z_earlier
             later = earlier
             earlier = later - _NODE_SEARCH_STEP
             z_earlier = self._z_position(earlier)
 
-        if np.abs(z_later) < _NODE_TOLERANCE_KM:
-            return later
-        if np.abs(z_earlier) < _NODE_TOLERANCE_KM:
-            return earlier
+        return self._pin_down_node_time(earlier, later, heading)
 
-        while True:
-            middle = later - (later - earlier) / 2
-            z_middle = self._z_position(middle)
-            if np.abs(z_middle) <= _NODE_TOLERANCE_KM:
-                return middle
-            if z_middle * heading > 0:
+    def _get_next_an_time(self, utc_time):
+        """Calculate time of the first ascending node after the specified time."""
+        earlier = np.datetime64(_get_tz_unaware_utctime(utc_time)).astype("datetime64[us]")
+        later = earlier + _NODE_SEARCH_STEP
+        z_earlier = self._z_position(earlier)
+        z_later = self._z_position(later)
+
+        while not (z_later >= 0 and z_earlier < 0):
+            z_earlier = z_later
+            earlier = later
+            later = earlier + _NODE_SEARCH_STEP
+            z_later = self._z_position(later)
+
+        return self._pin_down_node_time(earlier, later, heading=1)
+
+    def _pin_down_node_time(self, earlier, later, heading):
+        """Find the equator crossing between two times on either side of it.
+
+        The time returned is the first whole microsecond at or after the
+        crossing. A given node thus always gets the same time, wherever the
+        search for it started, and the satellite has crossed the equator by then.
+        """
+        while later - earlier > _NODE_TIME_RESOLUTION:
+            middle = later - (later - earlier) // 2
+            if self._z_position(middle) * heading >= 0:
                 later = middle
             else:
                 earlier = middle
+        return later
 
     def _z_position(self, utc_time):
         """Get the satellite's distance north of the equatorial plane, in km."""
@@ -343,36 +362,22 @@ class Orbital(object):
     def get_orbit_number(self, utc_time, tbus_style=False, as_float=False):
         """Calculate orbit number at specified time.
 
+        The orbit number increases by one at each ascending node. Its integer
+        part is estimated from the TLE revolution number and mean motion, and
+        its fractional part is the fraction of time elapsed between the
+        ascending nodes before and after *utc_time*. The orbit number thus
+        changes exactly when the satellite crosses the equator northwards,
+        consistently with its computed position.
+
         Args:
             utc_time: UTC time as a datetime.datetime object.
             tbus_style: If True, use TBUS-style orbit numbering (TLE orbit number + 1)
             as_float: Return a continuous orbit number as float.
         """
         utc_time = np.datetime64(utc_time)
-        try:
-            dt = astronomy._days(utc_time - self.orbit_elements.an_time)
-            orbit_period = astronomy._days(self.orbit_elements.an_period)
-        except AttributeError:
-            pos_epoch, vel_epoch = self.get_position(self.tle.epoch,
-                                                     normalize=False)
-            if np.abs(pos_epoch[2]) > 1 or not vel_epoch[2] > 0:
-                # Epoch not at ascending node
-                self.orbit_elements.an_time = self.get_last_an_time(
-                    self.tle.epoch)
-            else:
-                # Epoch at ascending node (z < 1 km) and positive v_z
-                self.orbit_elements.an_time = self.tle.epoch
-
-            self.orbit_elements.an_period = self.orbit_elements.an_time - \
-                self.get_last_an_time(self.orbit_elements.an_time
-                                      - np.timedelta64(10, "m"))
-
-            dt = astronomy._days(utc_time - self.orbit_elements.an_time)
-            orbit_period = astronomy._days(self.orbit_elements.an_period)
-
-        orbit = self.tle.orbit + dt / orbit_period + \
-            self.tle.mean_motion_derivative * dt ** 2 + \
-            self.tle.mean_motion_sec_derivative * dt ** 3
+        last_an, next_an = self._get_ascending_node_interval(utc_time)
+        orbit = np.round(self._estimate_orbit_number(last_an)) + \
+            (utc_time - last_an) / (next_an - last_an)
         if not as_float:
             orbit = int(orbit)
 
@@ -380,6 +385,47 @@ class Orbital(object):
             orbit += 1
 
         return orbit
+
+    def _get_ascending_node_interval(self, utc_time):
+        """Get the ascending nodes before (or at) and after *utc_time*."""
+        interval = getattr(self, "_ascending_node_interval", None)
+        if interval is not None and interval[0] <= utc_time < interval[1]:
+            return interval
+
+        self._ascending_node_interval = (self.get_last_an_time(utc_time),
+                                         self._get_next_an_time(utc_time))
+        return self._ascending_node_interval
+
+    def _get_an_period(self):
+        """Get the nodal period near the TLE epoch."""
+        try:
+            return self.orbit_elements.an_period
+        except AttributeError:
+            pass
+        last_an = self.get_last_an_time(self.tle.epoch)
+        pos_epoch, vel_epoch = self.get_position(self.tle.epoch,
+                                                 normalize=False)
+        if np.abs(pos_epoch[2]) > 1 or not vel_epoch[2] > 0:
+            # Epoch not at ascending node
+            self.orbit_elements.an_time = last_an
+        else:
+            # Epoch at ascending node (z < 1 km) and positive v_z
+            self.orbit_elements.an_time = self.tle.epoch
+
+        # Measure from one node to the next, not from the epoch: a satellite in a
+        # nearly equatorial orbit can be within 1 km of the equator yet far from
+        # its node.
+        self.orbit_elements.an_period = last_an - \
+            self.get_last_an_time(last_an - np.timedelta64(10, "m"))
+        return self.orbit_elements.an_period
+
+    def _estimate_orbit_number(self, utc_time):
+        """Estimate the continuous orbit number from the TLE mean motion."""
+        orbit_period = astronomy._days(self._get_an_period())
+        dt = astronomy._days(utc_time - self.orbit_elements.an_time)
+        return self.tle.orbit + dt / orbit_period + \
+            self.tle.mean_motion_derivative * dt ** 2 + \
+            self.tle.mean_motion_sec_derivative * dt ** 3
 
     def get_next_passes(self, utc_time, length, lon, lat, alt,
                         tol=_CROSSING_TOLERANCE_SECONDS, horizon=0):

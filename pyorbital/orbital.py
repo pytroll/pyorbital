@@ -402,19 +402,21 @@ class Orbital(object):
             return self.orbit_elements.an_period
         except AttributeError:
             pass
+        last_an = self.get_last_an_time(self.tle.epoch)
         pos_epoch, vel_epoch = self.get_position(self.tle.epoch,
                                                  normalize=False)
         if np.abs(pos_epoch[2]) > 1 or not vel_epoch[2] > 0:
             # Epoch not at ascending node
-            self.orbit_elements.an_time = self.get_last_an_time(
-                self.tle.epoch)
+            self.orbit_elements.an_time = last_an
         else:
             # Epoch at ascending node (z < 1 km) and positive v_z
             self.orbit_elements.an_time = self.tle.epoch
 
-        self.orbit_elements.an_period = self.orbit_elements.an_time - \
-            self.get_last_an_time(self.orbit_elements.an_time
-                                  - np.timedelta64(10, "m"))
+        # Measure from one node to the next, not from the epoch: a satellite in a
+        # nearly equatorial orbit can be within 1 km of the equator yet far from
+        # its node.
+        self.orbit_elements.an_period = last_an - \
+            self.get_last_an_time(last_an - np.timedelta64(10, "m"))
         return self.orbit_elements.an_period
 
     def _estimate_orbit_number(self, utc_time):

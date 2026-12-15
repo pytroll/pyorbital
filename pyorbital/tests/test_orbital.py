@@ -593,6 +593,10 @@ def test_orbit_number_of_a_nearly_equatorial_orbit():
 
     assert sat.get_orbit_number(an_time, as_float=True) == orbit
     assert orbit < sat.get_orbit_number(an_time + np.timedelta64(6, "h"), as_float=True) < orbit + 1
+    # The satellite is geostationary, so it completes one orbit a day. Its nodes
+    # are unevenly spaced, so allow for one orbit more or less.
+    orbit_after_ten_days = sat.get_orbit_number(sat.tle.epoch + np.timedelta64(10, "D"))
+    assert abs(orbit_after_ten_days - (sat.tle.orbit + 10)) <= 1
 
 
 def test_find_aos_is_the_satellite_rising_through_the_horizon(noaa_20):

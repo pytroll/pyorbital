@@ -62,9 +62,9 @@ F = 1 / 298.257223563  # Earth flattening WGS-84
 A = 6378.137  # WGS84 Equatorial radius
 
 # How far back to step when hunting for the equator crossing before a given time,
-# and how close to the equatorial plane counts as having found it.
+# and how precisely in time to pin that crossing down once it is bracketed.
 _NODE_SEARCH_STEP = np.timedelta64(10, "m")
-_NODE_TOLERANCE_KM = 1
+_NODE_TIME_RESOLUTION = np.timedelta64(1, "us")
 
 # How far ahead to look for the next horizon crossing.
 _HORIZON_SEARCH_HOURS = 24
@@ -189,31 +189,50 @@ class Orbital(object):
         """
         heading = 1 if ascending else -1
 
-        later = np.datetime64(_get_tz_unaware_utctime(utc_time))
+        # Halving the search interval truncates to the unit of the times, so a
+        # coarser unit (e.g. seconds) could not get close to the crossing.
+        later = np.datetime64(_get_tz_unaware_utctime(utc_time)).astype("datetime64[us]")
         earlier = later - _NODE_SEARCH_STEP
         z_later = self._z_position(later)
         z_earlier = self._z_position(earlier)
 
-        while not (z_later * heading > 0 and z_earlier * heading < 0):
+        while not (z_later * heading >= 0 and z_earlier * heading < 0):
             z_later = z_earlier
             later = earlier
             earlier = later - _NODE_SEARCH_STEP
             z_earlier = self._z_position(earlier)
 
-        if np.abs(z_later) < _NODE_TOLERANCE_KM:
-            return later
-        if np.abs(z_earlier) < _NODE_TOLERANCE_KM:
-            return earlier
+        return self._pin_down_node_time(earlier, later, heading)
 
-        while True:
-            middle = later - (later - earlier) / 2
-            z_middle = self._z_position(middle)
-            if np.abs(z_middle) <= _NODE_TOLERANCE_KM:
-                return middle
-            if z_middle * heading > 0:
+    def _get_next_an_time(self, utc_time):
+        """Calculate time of the first ascending node after the specified time."""
+        earlier = np.datetime64(_get_tz_unaware_utctime(utc_time)).astype("datetime64[us]")
+        later = earlier + _NODE_SEARCH_STEP
+        z_earlier = self._z_position(earlier)
+        z_later = self._z_position(later)
+
+        while not (z_later >= 0 and z_earlier < 0):
+            z_earlier = z_later
+            earlier = later
+            later = earlier + _NODE_SEARCH_STEP
+            z_later = self._z_position(later)
+
+        return self._pin_down_node_time(earlier, later, heading=1)
+
+    def _pin_down_node_time(self, earlier, later, heading):
+        """Find the equator crossing between two times on either side of it.
+
+        The time returned is the first whole microsecond at or after the
+        crossing. A given node thus always gets the same time, wherever the
+        search for it started, and the satellite has crossed the equator by then.
+        """
+        while later - earlier > _NODE_TIME_RESOLUTION:
+            middle = later - (later - earlier) // 2
+            if self._z_position(middle) * heading >= 0:
                 later = middle
             else:
                 earlier = middle
+        return later
 
     def _z_position(self, utc_time):
         """Get the satellite's distance north of the equatorial plane, in km."""
@@ -373,15 +392,8 @@ class Orbital(object):
         if interval is not None and interval[0] <= utc_time < interval[1]:
             return interval
 
-        last_an = self.get_last_an_time(utc_time)
-        while True:
-            # The next node is about one nodal period later: search back from
-            # a quarter of a period beyond it.
-            next_an = self.get_last_an_time(last_an + self._get_an_period() * 5 // 4)
-            if utc_time < next_an:
-                break
-            last_an = next_an
-        self._ascending_node_interval = (last_an, next_an)
+        self._ascending_node_interval = (self.get_last_an_time(utc_time),
+                                         self._get_next_an_time(utc_time))
         return self._ascending_node_interval
 
     def _get_an_period(self):

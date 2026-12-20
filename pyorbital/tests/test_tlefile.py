@@ -180,25 +180,6 @@ def fake_platforms_file(tmp_path):
     return file_path
 
 
-@pytest.fixture(scope="session")
-def fake_local_tles_dir(tmp_path_factory):
-    """Make a list of fake tle files in a directory."""
-    tle_dir = tmp_path_factory.mktemp("tle_files")
-    file_path = tle_dir / "tle-202211180230.txt"
-    file_path.touch()
-    time.sleep(1)
-    file_path = tle_dir / "tle-202211180430.txt"
-    file_path.touch()
-    time.sleep(1)
-    file_path = tle_dir / "tle-202211180630.txt"
-    file_path.touch()
-    time.sleep(1)
-    file_path = tle_dir / "tle-202211180830.txt"
-    file_path.touch()
-
-    return tle_dir
-
-
 @pytest.fixture
 def _mock_env_ppp_config_dir(monkeypatch):
     """Mock environment variable PPP_CONFIG_DIR."""
@@ -215,12 +196,6 @@ def _mock_env_ppp_config_dir_missing(monkeypatch):
 def _mock_env_tles_missing(monkeypatch):
     """Mock that the environment variable TLES is missing."""
     monkeypatch.delenv("TLES", raising=False)
-
-
-@pytest.fixture
-def _mock_env_tles(monkeypatch, fake_local_tles_dir):
-    """Mock environment variable TLES."""
-    monkeypatch.setenv("TLES", os.path.join(fake_local_tles_dir, "*"))
 
 
 @pytest.mark.usefixtures("_mock_env_ppp_config_dir_missing")
@@ -347,43 +322,50 @@ def test_get_local_tle_path_tle_env_missing():
     assert res is None
 
 
-@pytest.mark.usefixtures("_mock_env_tles")
-def test_get_local_tle_path(fake_local_tles_dir):
+def test_get_local_tle_path(monkeypatch, tmp_path):
     """Test getting the path to local TLE files."""
     from pyorbital.tlefile import _get_local_tle_path_from_env
 
-    res = _get_local_tle_path_from_env()
-    assert res == os.path.join(fake_local_tles_dir, "*")
+    pattern = str(tmp_path / "*")
+    monkeypatch.setenv("TLES", pattern)
+    assert _get_local_tle_path_from_env() == pattern
 
 
-def test_get_uris_and_open_func_using_tles_env(caplog, fake_local_tles_dir, monkeypatch):
-    """Test getting the uris and associated open-function for reading tles.
-
-    Test providing no tle file but using the TLES env to find local tle files.
-    """
+def test_get_uris_and_open_func_using_tles_env(caplog, tmp_path, monkeypatch):
+    """Select the local TLE file with the latest ctime, regardless of its name."""
     from collections.abc import Sequence
 
     from pyorbital.tlefile import _get_uris_and_open_func
 
-    monkeypatch.setenv("TLES", str(os.path.join(fake_local_tles_dir, "*")))
+    # The newest file is neither the first nor the last in filename order.
+    newest = tmp_path / "tle-202211180430.txt"
+    ctimes = {
+        str(tmp_path / "tle-202211180230.txt"): 100,
+        str(newest): 300,
+        str(tmp_path / "tle-202211180630.txt"): 200,
+    }
+    for path in ctimes:
+        Path(path).touch()
+    monkeypatch.setenv("TLES", str(tmp_path / "*"))
+    monkeypatch.setattr(os.path, "getctime", ctimes.__getitem__)
 
     with caplog.at_level(logging.DEBUG):
         uris, _ = _get_uris_and_open_func()
 
     assert isinstance(uris, Sequence)
-    assert uris[0] == str(fake_local_tles_dir / "tle-202211180830.txt")
-    log_message = "Reading TLE from {msg}".format(msg=str(fake_local_tles_dir))
-    assert log_message in caplog.text
+    assert len(uris) == 1
+    assert uris[0] == str(newest)
+    assert f"Reading TLE from {newest}" in caplog.text
 
 
-def test_get_uris_and_open_func_using_empty_tles_env(caplog, fake_local_tles_dir, monkeypatch):
+def test_get_uris_and_open_func_using_empty_tles_env(caplog, tmp_path, monkeypatch):
     """Test getting the uris and associated open-function for reading tles.
 
     Test providing no tle file but using TLES env that returns no files.
     """
     from pyorbital.tlefile import _get_uris_and_open_func
 
-    monkeypatch.setenv("TLES", "/no/files/here/tle*txt")
+    monkeypatch.setenv("TLES", str(tmp_path / "tle*txt"))
 
     with caplog.at_level(logging.DEBUG):
         with pytest.warns():

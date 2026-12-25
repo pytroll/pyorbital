@@ -3,6 +3,7 @@
 
 import datetime as dt
 import glob
+import io
 import logging
 import os
 import time
@@ -956,3 +957,15 @@ def test_tle_instance_printing():
     expected = "{'arg_perigee': 130.536,\n 'bstar': -1.1606e-05,\n 'classification': 'U',\n 'eccentricity': 0.0006703,\n 'element_number': 292,\n 'ephemeris_type': 0,\n 'epoch': np.datetime64('2008-09-20T12:25:40.104192'),\n 'epoch_day': 264.51782528,\n 'epoch_year': '08',\n 'id_launch_number': '067',\n 'id_launch_piece': 'A  ',\n 'id_launch_year': '98',\n 'inclination': 51.6416,\n 'mean_anomaly': 325.0288,\n 'mean_motion': 15.72125391,\n 'mean_motion_derivative': -2.182e-05,\n 'mean_motion_sec_derivative': 0.0,\n 'orbit': 56353,\n 'right_ascension': 247.4627,\n 'satnumber': '25544'}"  # noqa
 
     assert str(tle) == expected
+
+
+def test_stringio_platform_not_in_platforms_txt():
+    """Test reading a satellite missing from platforms.txt out of a multi-satellite StringIO."""
+    from pyorbital.tlefile import Tle
+
+    data = f"OTHER\n{LINE1_2}\n{LINE2_2}\nMYSAT\n{LINE1}\n{LINE2}\n"
+    tle = Tle("MYSAT", tle_file=io.StringIO(data))
+    assert tle.satnumber == "25544"
+
+    with pytest.raises(KeyError, match="Found no TLE entry"):
+        Tle("UNKNOWN", tle_file=io.StringIO(data))

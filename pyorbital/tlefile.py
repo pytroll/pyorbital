@@ -417,7 +417,7 @@ def _decode_lines(fid, l_0, platform, only_first, open_is_dummy=False):
     l_0 = _decode(l_0)
     if l_0.strip() == platform and platform != "":
         tle = _decode_lines_with_platform_header(fid)
-    elif l_0.strip().startswith(designator):
+    elif l_0.strip().startswith(designator) and (platform in SATELLITES or platform == ""):
         tle = _decode_lines_without_platform_header(fid, l_0, platform, only_first, open_is_dummy)
     elif l_0.startswith(platform) and platform not in SATELLITES:
         LOGGER.debug("Found a possible match: %s?", str(l_0.strip()))

@@ -510,6 +510,30 @@ def test_get_last_dn_time_is_a_descending_node(noaa_20):
     assert vel_z < 0
 
 
+@pytest.mark.parametrize(("minute", "endpoint"), [(55, 0), (65, 1)])
+def test_pass_crossing_at_a_sample(noaa_20, minute, endpoint):
+    """A sample on the horizon belongs to only one crossing."""
+    start = dt.datetime(2024, 6, 25, 10, 0)
+    times = start + np.array([dt.timedelta(minutes=i) for i in range(121)])
+    horizon = noaa_20.get_observer_look(times, *OBSERVER)[1][minute]
+
+    passes = noaa_20.get_next_passes(start, 2, *OBSERVER, horizon=horizon)
+
+    assert len(passes) == 1
+    rise, fall, maximum = passes[0]
+    assert rise < maximum < fall
+    assert passes[0][endpoint] == times[minute]
+
+
+def test_no_pass_when_only_touching_the_horizon(noaa_20):
+    """At least one sample must be above the horizon to see a pass."""
+    start = dt.datetime(2024, 6, 25, 10, 40)
+    times = start + np.array([dt.timedelta(minutes=i) for i in range(61)])
+    horizon = noaa_20.get_observer_look(times, *OBSERVER)[1].max()
+
+    assert noaa_20.get_next_passes(start, 1, *OBSERVER, horizon=horizon) == []
+
+
 def test_find_aos_is_the_satellite_rising_through_the_horizon(noaa_20):
     """Acquisition of signal is when the satellite comes up over the horizon."""
     # 11:00 falls in the middle of a pass, so the answer is the pass after

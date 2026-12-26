@@ -118,7 +118,7 @@ def get_observer_look_from_cartesian_position(utc_time, lon, lat, alt, pos_x, po
     :alt: Altitude above sea-level (geoid) of observer position on ground in km
     :pos_x, pos_y, pos_z: Satellite position in km
 
-    :return: (Azimuth, Elevation) in degrees
+    :return: (Azimuth, Elevation) in degrees. Elevation is NaN at zero range.
     """
     (opos_x, opos_y, opos_z), (ovel_x, ovel_y, ovel_z) = \
         astronomy.observer_position(utc_time, lon, lat, alt)
@@ -140,11 +140,16 @@ def get_observer_look_from_cartesian_position(utc_time, lon, lat, alt, pos_x, po
     # Azimuth is undefined when elevation is 90 degrees, 180 (pi) will be returned.
     az_ = np.arctan2(-top_e, top_s) + np.pi
     az_ = np.mod(az_, 2 * np.pi)  # Needed on some platforms
-    rg_ = np.sqrt(rx * rx + ry * ry + rz * rz)
-    top_z_divided_by_rg_ = top_z / rg_
-    # Due to rounding top_z can be larger than rg_ (when el_ ~ 90).
-    top_z_divided_by_rg_ = top_z_divided_by_rg_.clip(max=1)
-    el_ = np.arcsin(top_z_divided_by_rg_)
+    # Near vertical, rounding the sine of the elevation can lose the
+    # entire horizontal component or put the ratio outside [-1, 1].
+    horizontal = np.hypot(top_s, top_e)
+    el_ = np.arctan2(top_z, horizontal)
+    # At zero range there is no look direction. Keep DataArray labels.
+    defined = (horizontal != 0) | (top_z != 0)
+    if has_xarray and isinstance(el_, xr.DataArray):
+        el_ = el_.where(defined)
+    else:
+        el_ = np.where(defined, el_, np.nan)
     return np.rad2deg(az_), np.rad2deg(el_)
 
 

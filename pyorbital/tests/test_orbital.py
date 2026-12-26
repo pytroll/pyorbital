@@ -557,9 +557,8 @@ def _noaa_20():
 def test_satellite_overhead_is_ninety_degrees_up():
     """An observer under the satellite sees it at the zenith.
 
-    There the ratio the elevation is taken from is one, and rounding can put it
-    a hair above, which is outside the domain of the arc sine. The answer is
-    ninety degrees, not a nan.
+    Rounding the sine of the elevation above one used to produce a NaN
+    at some of these times.
     """
     orb = _noaa_20()
 
@@ -572,6 +571,24 @@ def test_satellite_overhead_is_ninety_degrees_up():
             _, elevation = orb.get_observer_look(time, float(sub_lon), float(sub_lat), 0.0)
 
         np.testing.assert_allclose(float(elevation), 90.0, atol=1e-5)
+
+
+@pytest.mark.parametrize(("offset", "expected"), [(0, 90), (180, -90)])
+def test_vertical_look_from_equator(offset, expected):
+    """A satellite above the equator can be directly above or below an observer."""
+    lon = np.arange(-180, 0, dtype=np.float32)
+    lat = np.zeros_like(lon)
+    with np.errstate(invalid="raise"):
+        _, elevation = orbital.get_observer_look(lon + offset, lat, 35786, dt.datetime(2025, 1, 1),
+                                                  lon, lat, 0)
+    np.testing.assert_allclose(elevation, expected, atol=5e-5)
+
+
+def test_undefined_elevation_at_zero_range():
+    """There is no direction when both positions coincide."""
+    with np.errstate(invalid="ignore"):
+        _, elevation = orbital.get_observer_look(0, 0, 0, dt.datetime(2025, 1, 1), 0, 0, 0)
+    assert np.isnan(elevation)
 
 
 def test_the_method_answers_as_the_function_does():

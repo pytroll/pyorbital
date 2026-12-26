@@ -320,7 +320,9 @@ class Orbital(object):
         times = utc_time + np.array([dt.timedelta(minutes=minutes)
                                      for minutes in range(hours * 60 + 1)])
         elevation = self.get_observer_look(times, lon, lat, alt)[1] - horizon
-        return elevation, np.where(np.diff(np.sign(elevation)))[0]
+        # A sample on the horizon is not above it. Treating zero as a third
+        # state would report both sides of the same crossing.
+        return elevation, np.flatnonzero(np.diff(elevation > 0))
 
     def get_observer_look(self, utc_time, lon, lat, alt):
         """Calculate observers look angle to a satellite.
@@ -407,7 +409,7 @@ class Orbital(object):
         for guess in zcs:
             horizon_mins = _get_root(elev_func, guess, guess + 1.0, tol=tol / 60.0)
             horizon_time = utc_time + dt.timedelta(minutes=horizon_mins)
-            if elev[guess] < 0:
+            if elev[guess] <= 0:
                 risetime = horizon_time
                 risemins = horizon_mins
             else:

@@ -512,7 +512,10 @@ class Orbital(object):
         # Determine orbit number at the start and end of the orbit.
         n_start = self.get_orbit_number(tstart, as_float=True)
         n_end = self.get_orbit_number(tend, as_float=True)
-        if int(n_end) - int(n_start) == 0:
+        shift = 0.5 if node == "descending" else 0.0
+        k_start = int(np.floor(n_start - shift))
+        k_end = int(np.floor(n_end - shift))
+        if k_end - k_start == 0:
             # Orbit doesn't cross the equator in the given time interval
             return None
         elif n_end - n_start > 1:
@@ -521,9 +524,7 @@ class Orbital(object):
 
         # Let n'(t) = n(t) - offset. Determine offset so that n'(tstart) < 0 and n'(tend) > 0 and
         # n'(tcross) = 0.
-        offset = int(n_end)
-        if node == "descending":
-            offset = offset + 0.5
+        offset = k_end + shift
 
         # Use bisection algorithm to find the root of n'(t), which is the crossing time. The
         # algorithm requires continuous time coordinates, so convert timestamps to microseconds

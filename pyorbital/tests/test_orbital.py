@@ -224,6 +224,28 @@ class Test(unittest.TestCase):
         exp = dt.datetime(2009, 7, 1, 13, 38, 12)
         assert res - exp < dt.timedelta(seconds=0.01)
 
+        # Descending node inside a single orbit interval (no ascending node crossing)
+        res = sat.get_equatorial_crossing_time(tstart=dt.datetime(2009, 7, 1, 12, 45),
+                                               tend=dt.datetime(2009, 7, 1, 14, 20),
+                                               node="descending",
+                                               rtol=1e-12)
+        assert abs(res - exp) < dt.timedelta(seconds=0.01)
+
+        # Descending node in an interval spanning >1 orbit ending before next descending node
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            res = sat.get_equatorial_crossing_time(tstart=dt.datetime(2009, 7, 1, 12, 45),
+                                                   tend=dt.datetime(2009, 7, 1, 15, 0),
+                                                   node="descending",
+                                                   rtol=1e-12)
+        assert abs(res - exp) < dt.timedelta(seconds=0.01)
+
+        # Interval containing neither ascending nor descending node
+        res = sat.get_equatorial_crossing_time(tstart=dt.datetime(2009, 7, 1, 12, 45),
+                                               tend=dt.datetime(2009, 7, 1, 13, 20),
+                                               node="descending")
+        assert res is None
+
         # Conversion to local time
         res = sat.get_equatorial_crossing_time(tstart=dt.datetime(2009, 7, 1, 12),
                                                tend=dt.datetime(2009, 7, 1, 14),

@@ -246,8 +246,11 @@ class Tle:
         self.id_launch_piece = self._line1[14:17]
         self.epoch_year = self._line1[18:20]
         self.epoch_day = float(self._line1[20:32])
+        # The first satellite was launched in 1957, so TLE years run from 1957 to 2056
+        year = int(self.epoch_year)
+        year += 1900 if year >= 57 else 2000
         self.epoch = \
-            np.datetime64(dt.datetime.strptime(self.epoch_year, "%y") +
+            np.datetime64(dt.datetime(year, 1, 1) +
                           dt.timedelta(days=self.epoch_day - 1), "us")
         self.mean_motion_derivative = float(self._line1[33:43])
         self.mean_motion_sec_derivative = _read_tle_decimal(self._line1[44:52])

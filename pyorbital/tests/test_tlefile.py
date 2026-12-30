@@ -509,6 +509,20 @@ FETCH_SPACETRACK_CONFIG = {
 }
 
 
+@pytest.mark.parametrize(
+    ("epoch_year", "checksum", "expected_year"),
+    [("57", 1, 1957), ("68", 3, 1968), ("99", 7, 1999), ("00", 9, 2000), ("56", 0, 2056)],
+)
+def test_epoch_century(epoch_year, checksum, expected_year):
+    """Test that two-digit epoch years are read as 1957 to 2056."""
+    from pyorbital.tlefile import Tle
+
+    line1 = LINE1[:18] + epoch_year + LINE1[20:-1] + str(checksum)
+    tle = Tle("ISS (ZARYA)", line1=line1, line2=LINE2)
+
+    assert tle.epoch.astype(object).year == expected_year
+
+
 class TestDownloader:
     """Test TLE downloader."""
 

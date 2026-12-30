@@ -608,7 +608,7 @@ class TestGeolocDefs:
 
         def test_slstr_nadir(self):
             """Test the definition of the slstr instrument nadir view flying on Sentinel-3."""
-            geom = slstr_nadir(1, [0, 1])
+            geom = slstr_nadir(1, [0, 2999])
 
             expected_fovs = np.array([
                 np.tile(np.array([[0.8115781, -0.38571776]]), [1, 1]),
@@ -713,6 +713,14 @@ def test_olci_scan_step_scales_time_offsets():
     geom = olci(2, scan_points=[0, 3999], scan_step=100)
 
     assert geom._times[1, 0] == np.timedelta64(4400, "ms")
+
+
+@pytest.mark.parametrize("instrument", [olci, slstr_nadir])
+def test_pushbroom_functions_use_scan_points(instrument):
+    """Test that a pixel subset keeps the angles those pixels have in the full swath."""
+    pixels = [0, 10, 1500]
+
+    np.testing.assert_allclose(instrument(2, pixels).fovs, instrument(2).fovs[:, :, pixels])
 
 
 @pytest.mark.parametrize("convention", NADIR_CONFIG_CASES)

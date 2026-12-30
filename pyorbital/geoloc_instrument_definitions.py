@@ -1022,16 +1022,8 @@ def olci(scans_nb, scan_points=None, apply_offset=True, scan_step=1):
         apply_offset: Whether to apply scan-line time offsets.
         scan_step: Distance between generated scan lines.
     """
-    if scan_points is not None:
-        scan = SingleLinePushbroomScan(
-            left_angle=OLCI_SCAN.left_angle,
-            right_angle=OLCI_SCAN.right_angle,
-            pixels_per_scan=len(scan_points))
-    else:
-        scan = OLCI_SCAN
-    swath = PushbroomSwath(scanline=scan, time_sampling=OLCI_SWATH.time_sampling)
     scan_lines = slice(0, int(scans_nb) * scan_step, scan_step)
-    geom = swath.scan_geometry(scan_lines=scan_lines)
+    geom = OLCI_SWATH.scan_geometry(scan_lines=scan_lines, pixels=scan_points)
     if not apply_offset:
         geom._times[:] = 0
     return geom
@@ -1088,12 +1080,5 @@ def slstr_nadir(scans_nb, scan_points=None):
     Source: Sentinel-3 SLSTR Coverage
     https://sentinel.esa.int/web/sentinel/user-guides/Sentinel-3-slstr/coverage
     """
-    if scan_points is not None:
-        scan = SingleLinePushbroomScan(
-            left_angle=SLSTR_NADIR_SCAN.left_angle,
-            right_angle=SLSTR_NADIR_SCAN.right_angle,
-            pixels_per_scan=len(scan_points))
-    else:
-        scan = SLSTR_NADIR_SCAN
-    swath = PushbroomSwath(scanline=scan, time_sampling=np.timedelta64(0, "ms"))
-    return swath.scan_geometry(scan_lines=slice(int(scans_nb)))
+    swath = PushbroomSwath(scanline=SLSTR_NADIR_SCAN, time_sampling=np.timedelta64(0, "ms"))
+    return swath.scan_geometry(scan_lines=slice(int(scans_nb)), pixels=scan_points)
